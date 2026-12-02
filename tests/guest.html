@@ -78,17 +78,17 @@ check("demo: opened after markOpened", await data.wasOpened("demo-d7"), true);
 // ---- security: the guest code never touches recipes, ingredients or calories
 const files = ["js/guest/calendar.js", "js/guest/drink.js", "js/guest/library.js", "js/guest/ranking.js", "js/guest/ui.js", "js/guest/routes.js", "js/guest/demo-data.js", "js/shared/drinks.js", "js/shared/ranking.js"];
 for (const f of files) {
-  const src = await (await fetch("../" + f)).text();
+  const src = await (await fetch("../" + f, { cache: "no-store" })).text();
   check(f + ": no recipe tables", /cafe_recipes|cafe_recipe_items|cafe_ingredients|cafe_recipe_kcal|cafe_recipe_availability/.test(src), false);
   check(f + ": no kcal", /kcal/i.test(src), false);
 }
-const drinksSrc = await (await fetch("../js/shared/drinks.js")).text();
+const drinksSrc = await (await fetch("../js/shared/drinks.js", { cache: "no-store" })).text();
 check("drinks come from the RPC", /rpc\("cafe_guest_drinks"\)/.test(drinksSrc), true);
 const froms = [...drinksSrc.matchAll(/\.from\("([a-z_]+)"\)/g)].map((m) => m[1]);
 check("only cafe_ratings is queried as a table", [...new Set(froms)], ["cafe_ratings"]);
 
 // ---- i18n: every key used by the screens exists; no guest text mentions ingredients
-const src2 = (await Promise.all(files.filter((f) => !f.includes("demo-data")).map((f) => fetch("../" + f).then((r) => r.text())))).join("\n");
+const src2 = (await Promise.all(files.filter((f) => !f.includes("demo-data")).map((f) => fetch("../" + f, { cache: "no-store" }).then((r) => r.text())))).join("\n");
 const used = [...new Set([...src2.matchAll(/\bt\("((?:guest|ranking)\.[a-z_]+)"/g)].map((m) => m[1]))];
 check("guest./ranking. keys are defined", used.filter((k) => !(k in pl)), []);
 truthy("some keys found", used.length > 20);

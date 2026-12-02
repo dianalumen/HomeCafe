@@ -67,7 +67,7 @@
 .dk-cups.cups .cups-row { gap: 0; justify-content: center; }
 .dk-hint { margin: 0 0 8px; min-height: 22px; font-size: 14px; color: var(--muted); align-self: center; }
 .dk-rate .lbl { align-self: flex-start; }
-.dk-comment { min-height: 88px; padding: 12px 14px; resize: vertical; font-size: 16px; line-height: 1.4; margin-bottom: 8px; }
+.dk-comment { font-family: var(--sans); min-height: 88px; padding: 12px 14px; resize: vertical; font-size: 16px; line-height: 1.4; margin-bottom: 8px; }
 .dk-rank { margin-top: 2px; color: var(--cobalt); }
 
 /* ---- library */
