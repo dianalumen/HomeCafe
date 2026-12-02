@@ -519,39 +519,49 @@ begin
 
     -- -----------------------------------------------------------------------
     step := '5 ratings';
-    s := pg_temp.ct_exec(format('insert into public.cafe_ratings (day_id, cups, comment) values (%L, 5, %L)', d_today, 'Pyszne!'));
+    s := pg_temp.ct_exec(format('insert into public.cafe_ratings (day_id, cups_layered, comment) values (%L, 5, %L)', d_today, 'Pyszne!'));
     log := log || pg_temp.ct_res(s = 'ok 1', 'G rates today''s drink', s);
-    s := pg_temp.ct_exec(format('insert into public.cafe_ratings (day_id, cups) values (%L, 3)', d_today));
+    s := pg_temp.ct_exec(format('insert into public.cafe_ratings (day_id, cups_layered) values (%L, 3)', d_today));
     log := log || pg_temp.ct_res(s like 'error 23505%', 'one rating per day and user', s);
-    s := pg_temp.ct_exec(format('update public.cafe_ratings set cups = 4, comment = %L where day_id = %L', 'Jednak 4', d_today));
+    s := pg_temp.ct_exec(format('update public.cafe_ratings set cups_layered = 4, comment = %L where day_id = %L', 'Jednak 4', d_today));
     log := log || pg_temp.ct_res(s = 'ok 1', 'G edits their rating', s);
-    s := pg_temp.ct_exec(format('update public.cafe_ratings set cups = 6 where day_id = %L', d_today));
-    log := log || pg_temp.ct_res(s like 'error 23514%', 'cups must be 1-5', s);
-    s := pg_temp.ct_exec(format('insert into public.cafe_ratings (day_id, cups) values (%L, 5)', d_future));
+    s := pg_temp.ct_exec(format('update public.cafe_ratings set cups_layered = 6 where day_id = %L', d_today));
+    log := log || pg_temp.ct_res(s like 'error 23514%', 'layered cups must be 1-5', s);
+    s := pg_temp.ct_exec(format('insert into public.cafe_ratings (day_id, cups_layered) values (%L, 5)', d_future));
     log := log || pg_temp.ct_res(s like 'error 42501%' or s like 'error 23503%', 'G cannot rate tomorrow''s drink', s);
-    s := pg_temp.ct_exec(format('insert into public.cafe_ratings (day_id, user_id, cups) values (%L, %L, 1)', d_past, u_g2));
+    s := pg_temp.ct_exec(format('insert into public.cafe_ratings (day_id, user_id, cups_layered) values (%L, %L, 1)', d_past, u_g2));
     log := log || pg_temp.ct_res(s like 'error 42501%', 'G cannot rate in G2''s name', s);
     s := pg_temp.ct_exec(format('update public.cafe_ratings set user_id = %L where day_id = %L', u_g2, d_today));
     log := log || pg_temp.ct_res(s like 'error 42501%', 'G cannot hand their rating over to G2', s);
     s := pg_temp.ct_exec(format('update public.cafe_ratings set day_id = %L where day_id = %L', d_future, d_today));
     log := log || pg_temp.ct_res(s like 'error 42501%' or s like 'error 23503%', 'G cannot move their rating to tomorrow', s);
-    s := pg_temp.ct_exec(format('insert into public.cafe_ratings (day_id, cups) values (%L, 2)', d_past));
+    s := pg_temp.ct_exec(format('insert into public.cafe_ratings (day_id, cups_layered) values (%L, 2)', d_past));
     log := log || pg_temp.ct_res(s = 'ok 1', 'G rates yesterday''s drink', s);
+    s := pg_temp.ct_exec(format('update public.cafe_ratings set cups_mixed = 4 where day_id = %L', d_past));
+    log := log || pg_temp.ct_res(s = 'ok 1', 'G adds the stirred rating to the same drink', s);
+    s := pg_temp.ct_exec(format('update public.cafe_ratings set cups_mixed = 7 where day_id = %L', d_past));
+    log := log || pg_temp.ct_res(s like 'error 23514%', 'mixed cups must be 1-5', s);
+    s := pg_temp.ct_exec(format('update public.cafe_ratings set cups_layered = null, cups_mixed = null where day_id = %L', d_past));
+    log := log || pg_temp.ct_res(s like 'error 23514%', 'a rating needs at least one of the two', s);
+    s := pg_temp.ct_exec(format('update public.cafe_ratings set cups_layered = null where day_id = %L', d_past));
+    log := log || pg_temp.ct_res(s = 'ok 1', 'a stirred-only rating is allowed', s);
+    s := pg_temp.ct_exec(format('update public.cafe_ratings set cups_layered = 2 where day_id = %L', d_past));
+    log := log || pg_temp.ct_res(s = 'ok 1', 'G puts the layered rating back', s);
 
     perform pg_temp.ct_as(u_g2);
     s := pg_temp.ct_val('select count(*) from public.cafe_ratings');
     log := log || pg_temp.ct_res(s = '2', 'G2 reads the ratings (ranking)', s);
-    s := pg_temp.ct_exec('update public.cafe_ratings set cups = 1');
+    s := pg_temp.ct_exec('update public.cafe_ratings set cups_layered = 1');
     log := log || pg_temp.ct_res(s = 'ok 0', 'G2 cannot change G''s ratings', s);
     s := pg_temp.ct_exec('delete from public.cafe_ratings');
     log := log || pg_temp.ct_res(s = 'ok 0', 'G2 cannot delete G''s ratings', s);
 
     perform pg_temp.ct_as(u_b);
-    s := pg_temp.ct_val(format('select cups || '' '' || comment from public.cafe_ratings where day_id = %L', d_today));
+    s := pg_temp.ct_val(format('select cups_layered || '' '' || comment from public.cafe_ratings where day_id = %L', d_today));
     log := log || pg_temp.ct_res(s = '4 Jednak 4', 'B sees G''s rating and comment', s);
-    s := pg_temp.ct_exec(format('insert into public.cafe_ratings (day_id, cups) values (%L, 5)', d_future));
+    s := pg_temp.ct_exec(format('insert into public.cafe_ratings (day_id, cups_layered) values (%L, 5)', d_future));
     log := log || pg_temp.ct_res(s like 'error 42501%', 'B cannot rate', s);
-    s := pg_temp.ct_exec('update public.cafe_ratings set cups = 5');
+    s := pg_temp.ct_exec('update public.cafe_ratings set cups_layered = 5');
     log := log || pg_temp.ct_res(s = 'ok 0', 'B cannot change G''s rating', s);
 
     -- -----------------------------------------------------------------------
@@ -709,7 +719,7 @@ begin
                                    values (%L, 'Wyrocznia', 'base', %L)$q$, h, p_milk));
     log := log || pg_temp.ct_res(s like '%FORBIDDEN%' or s like 'error 42501%',
       'M probing an existing pantry id gets the same answer (R-3)', s);
-    s := pg_temp.ct_exec(format('insert into public.cafe_ratings (day_id, cups) values (%L, 5)', d_today));
+    s := pg_temp.ct_exec(format('insert into public.cafe_ratings (day_id, cups_layered) values (%L, 5)', d_today));
     log := log || pg_temp.ct_res(s like 'error 42501%', 'M cannot rate', s);
     s := pg_temp.ct_exec(format('insert into public.cafe_orders (day_id) values (%L)', d_today));
     log := log || pg_temp.ct_res(s like '%NO_PROFILE%' or s like 'error 42501%', 'M cannot order', s);
@@ -763,7 +773,7 @@ begin
     perform pg_temp.ct_as(u_g);
     s := pg_temp.ct_exec(format('insert into public.cafe_orders (day_id) values (%L)', d_out));
     log := log || pg_temp.ct_res(s like '%NOT_FOUND%', 'G cannot order a day of another household (G-5c)', s);
-    s := pg_temp.ct_exec(format('insert into public.cafe_ratings (day_id, cups) values (%L, 5)', d_out));
+    s := pg_temp.ct_exec(format('insert into public.cafe_ratings (day_id, cups_layered) values (%L, 5)', d_out));
     log := log || pg_temp.ct_res(s like 'error 42501%' or s like 'error 23503%', 'G cannot rate a day of another household', s);
 
     -- -----------------------------------------------------------------------

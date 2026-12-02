@@ -31,3 +31,7 @@
 .rk-row .rk-cups.cups .cups-row { gap: 0; }
 
 html[data-motion="reduce"] .rk-win { animation: none !important; }
+
+.rk-split { font-size: 12px; font-weight: 600; color: var(--muted); white-space: nowrap; }
+.rk-split abbr { text-decoration: none; font-weight: 800; }
+.rk-legend { margin: 10px 0 0; font-size: 12px; color: var(--muted); text-align: center; }

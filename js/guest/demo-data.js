@@ -21,12 +21,12 @@ export const DRINKS = [
 
 // Ratings of the guest (cafe_ratings). Today's drink (day 7) is not rated yet.
 export const RATINGS = [
-  { day_id: "demo-d1", user_id: DEMO_UID, cups: 5, comment: "Idealny na start." },
-  { day_id: "demo-d2", user_id: DEMO_UID, cups: 4, comment: "" },
-  { day_id: "demo-d3", user_id: DEMO_UID, cups: 3, comment: "Trochę za gorzki." },
-  { day_id: "demo-d4", user_id: DEMO_UID, cups: 4, comment: "" },
-  { day_id: "demo-d5", user_id: DEMO_UID, cups: 5, comment: "" },
-  { day_id: "demo-d6", user_id: DEMO_UID, cups: 2, comment: "" }
+  { day_id: "demo-d1", user_id: DEMO_UID, cups_layered: 5, cups_mixed: 4, comment: "Idealny na start." },
+  { day_id: "demo-d2", user_id: DEMO_UID, cups_layered: 4, cups_mixed: 5, comment: "" },
+  { day_id: "demo-d3", user_id: DEMO_UID, cups_layered: 3, cups_mixed: 3, comment: "Trochę za gorzki." },
+  { day_id: "demo-d4", user_id: DEMO_UID, cups_layered: 4, cups_mixed: null, comment: "" },
+  { day_id: "demo-d5", user_id: DEMO_UID, cups_layered: 5, cups_mixed: 5, comment: "" },
+  { day_id: "demo-d6", user_id: DEMO_UID, cups_layered: 2, cups_mixed: 3, comment: "" }
 ];
 
 export const OPENED = new Set(["demo-d1", "demo-d2", "demo-d3", "demo-d4", "demo-d5", "demo-d6"]);

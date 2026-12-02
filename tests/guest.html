@@ -22,7 +22,7 @@ import pl from "../i18n/pl.js";
 // ---- ranking: by rating, ties by date (newer first), unrated left out, mean of several ratings
 const D = (id, date) => ({ day_id: id, date, name: id, is_cold: false, layers: [] });
 const drinks = [D("a", "2026-12-01"), D("b", "2026-12-02"), D("c", "2026-12-03"), D("d", "2026-12-04"), D("e", "2026-12-05")];
-const r = (day_id, cups) => ({ day_id, user_id: "u", cups });
+const r = (day_id, cups) => ({ day_id, user_id: "u", cups_layered: cups, cups_mixed: null });
 const ranked = rankDrinks(drinks, [r("a", 4), r("b", 5), r("c", 4), r("d", 1)]);
 check("ranking order: best first, tie → newer date first", ranked.map((x) => x.day_id), ["b", "c", "a", "d"]);
 check("ranking places", ranked.map((x) => x.place), [1, 2, 3, 4]);
@@ -30,9 +30,13 @@ check("unrated drink is not ranked", ranked.some((x) => x.day_id === "e"), false
 check("empty ratings → empty ranking", rankDrinks(drinks, []), []);
 check("rating without a drink is ignored", rankDrinks(drinks, [r("zzz", 5)]), []);
 check("bad cups ignored", rankDrinks(drinks, [r("a", 0), r("a", 6), r("a", "x")]), []);
-const mean = rankDrinks(drinks, [r("a", 5), { day_id: "a", user_id: "v", cups: 4 }]);
+const mean = rankDrinks(drinks, [r("a", 5), { day_id: "a", user_id: "v", cups_layered: 4, cups_mixed: null }]);
 check("mean of two ratings", [mean[0].avg, mean[0].count], [4.5, 2]);
-check("mean beats a lower single", rankDrinks(drinks, [r("a", 5), { day_id: "a", user_id: "v", cups: 4 }, r("b", 4)]).map((x) => x.day_id), ["a", "b"]);
+const two = rankDrinks(drinks, [{ day_id: "a", user_id: "u", cups_layered: 5, cups_mixed: 3 }, { day_id: "b", user_id: "u", cups_layered: null, cups_mixed: 5 }]);
+check("avg of both ratings", [two.map((x) => x.day_id), two[1].avg, two[1].layered, two[1].mixed], [["b", "a"], 4, 5, 3]);
+check("only-mixed drink ranks, layered is null", [two[0].layered, two[0].mixed], [null, 5]);
+check("both null ignored", rankDrinks(drinks, [{ day_id: "a", user_id: "u", cups_layered: null, cups_mixed: null }]), []);
+check("mean beats a lower single", rankDrinks(drinks, [r("a", 5), { day_id: "a", user_id: "v", cups_layered: 4, cups_mixed: null }, r("b", 4)]).map((x) => x.day_id), ["a", "b"]);
 
 // ---- calendar logic: the database's "today" decides, never the clock
 check("parseDay", parseDay("2026-12-07"), { y: 2026, m: 12, d: 7 });
@@ -64,12 +68,16 @@ check("demo drinks never after today", dd.every((x) => x.date <= "2026-12-07"), 
 check("demo drink shape", Object.keys(dd[0]).sort(), ["date", "day_id", "is_cold", "layers", "name"]);
 check("demo layer shape", Object.keys(dd[0].layers[0]).sort(), ["color_hex", "share"]);
 check("demo: today not rated", (await data.myRatings()).has("demo-d7"), false);
-await data.saveRating("demo-d7", 4, "  super ");
-check("demo: rating saved and trimmed", (await data.myRatings()).get("demo-d7"), { cups: 4, comment: "super" });
-await data.saveRating("demo-d7", 5, "");
-check("demo: one rating per drink, edited", [...(await data.ratings())].filter((x) => x.day_id === "demo-d7").map((x) => x.cups), [5]);
-let bad = ""; try { await data.saveRating("demo-d7", 6, ""); } catch (e) { bad = "threw"; }
+await data.saveRating("demo-d7", { layered: 4, mixed: 5 }, "  super ");
+check("demo: rating saved and trimmed", (await data.myRatings()).get("demo-d7"), { layered: 4, mixed: 5, comment: "super" });
+await data.saveRating("demo-d7", { layered: 5, mixed: null }, "");
+check("demo: one rating per drink, edited", [...(await data.ratings())].filter((x) => x.day_id === "demo-d7").map((x) => [x.cups_layered, x.cups_mixed]), [[5, null]]);
+let bad = ""; try { await data.saveRating("demo-d7", { layered: 6, mixed: null }, ""); } catch (e) { bad = "threw"; }
 check("rating of 6 cups is refused", bad, "threw");
+bad = ""; try { await data.saveRating("demo-d7", { layered: null, mixed: null }, "x"); } catch (e) { bad = "threw"; }
+check("rating with no cups at all is refused", bad, "threw");
+await data.saveRating("demo-d7", { layered: null, mixed: 3 }, "");
+check("stirred-only rating is accepted", (await data.myRatings()).get("demo-d7"), { layered: null, mixed: 3, comment: "" });
 check("ranking now includes today's drink", rankDrinks(dd, await data.ratings()).some((x) => x.day_id === "demo-d7"), true);
 check("demo: today's window not opened", await data.wasOpened("demo-d7"), false);
 data.markOpened("demo-d7");

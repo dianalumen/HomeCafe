@@ -27,19 +27,23 @@ export default {
       fillSlots(root);
       return;
     }
-    root.innerHTML = head + '<ul class="lib rise">' + list.map((d) => {
+    root.innerHTML = head + '<p class="rk-legend">' + esc(t("ranking.legend")) + '</p><ul class="lib rise">' + list.map((d) => {
       const r = mine.get(d.day_id);
       return '<li class="lib-item" data-day="' + esc(d.day_id) + '">' +
         '<button type="button" class="lib-open" data-open aria-label="' + esc(d.name) + '"><span class="lib-thumb" data-glass></span></button>' +
         '<div class="lib-body"><div class="lib-name hand">' + esc(d.name) + '</div><div class="lib-date">' + esc(dayLabel(d.date)) + "</div>" +
-        (r ? '<div class="lib-cups" data-cups></div>' : '<div class="lib-none">' + esc(t("guest.not_rated")) + "</div>") + "</div>" +
+        (r ? '<div class="lib-rates">' + (r.layered ? '<div class="lib-rate"><abbr title="' + esc(t("guest.layered")) + '">' + esc(t("ranking.layered_short")) + '</abbr><span data-cups="layered"></span></div>' : "") +
+          (r.mixed ? '<div class="lib-rate"><abbr title="' + esc(t("guest.mixed")) + '">' + esc(t("ranking.mixed_short")) + '</abbr><span data-cups="mixed"></span></div>' : "") + "</div>" : '<div class="lib-none">' + esc(t("guest.not_rated")) + "</div>") + "</div>" +
         '<button type="button" class="btn lib-order" disabled title="' + esc(t("guest.order_soon")) + '"><span>' + esc(t("guest.order")) + '</span><small>' + esc(t("guest.order_soon")) + "</small></button></li>";
     }).join("") + "</ul>";
     const byId = new Map(list.map((d) => [d.day_id, d]));
     root.querySelectorAll(".lib-item").forEach((li) => {
       const d = byId.get(li.dataset.day), r = mine.get(d.day_id);
       renderGlass(li.querySelector("[data-glass]"), { layers: d.layers, is_cold: d.is_cold, seed: data.seedOf(d) });
-      if (r) renderCups(li.querySelector("[data-cups]"), { value: r.cups, readonly: true, size: 22 });
+      if (r) for (const kind of ["layered", "mixed"]) {
+        const el = li.querySelector('[data-cups="' + kind + '"]');
+        if (el) renderCups(el, { value: r[kind], readonly: true, size: 18, label: t("guest." + kind) });
+      }
       li.querySelector("[data-open]").onclick = () => go("drink", d.day_id);
     });
   }
