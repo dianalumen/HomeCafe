@@ -2,7 +2,7 @@
 // ranking of both roles). One place, so the guest never reads anything but these two sources:
 //   - the RPC cafe_guest_drinks()  → name, date, is_cold, layers [{color_hex, share}] (no recipe)
 //   - the table cafe_ratings        → cups and comment (RLS: both roles read, the guest writes own)
-// Never cafe_recipes, cafe_recipe_items or cafe_ingredients. "Today" comes from the database
+// Never the recipe or ingredient tables (tests/guest.html greps for them). "Today" comes from the database
 // (cafe_today(), Europe/Warsaw), never from the phone's clock.
 import { state } from "../state.js";
 import { store } from "../ui.js";
