@@ -1,0 +1,241 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Barista logic tests</title>
+<style>body{font:15px/1.4 system-ui,sans-serif;margin:16px;background:#fff;color:#141414}h1{font-size:20px}.ok{color:#2e7d32}.bad{color:#B3261E;font-weight:600}code{font-size:13px}li{margin:2px 0}</style>
+</head>
+<body>
+<!-- Not deployed (not in the Pages allow-list). Open http://localhost:8000/tests/barista.html -->
+<h1 id="sum">Running…</h1>
+<ul id="out"></ul>
+<script type="module">
+import { runner } from "./runner.js";
+const { check, truthy, done } = runner();
+
+import * as L from "../js/barista/logic.js";
+import { demoSeed } from "../js/barista/demo-data.js";
+import { state } from "../js/state.js";
+import { getData, baristaError } from "../js/barista/data.js";
+import { has, t } from "../js/i18n.js";
+
+// ---- dates: "today" is Warsaw time, not the phone's
+check("Warsaw: 22:30 UTC in winter is still the same day (23:30)", L.todayWarsaw(new Date("2026-12-02T22:30:00Z")), "2026-12-02");
+check("Warsaw: 23:30 UTC in winter is already the next day (00:30)", L.todayWarsaw(new Date("2026-12-02T23:30:00Z")), "2026-12-03");
+check("Warsaw: summer time is UTC+2", L.todayWarsaw(new Date("2026-07-01T22:30:00Z")), "2026-07-02");
+check("addDays within month", L.addDays("2026-12-02", 3), "2026-12-05");
+check("addDays over the year end", L.addDays("2026-12-31", 1), "2027-01-01");
+check("addDays backwards", L.addDays("2026-12-01", -1), "2026-11-30");
+check("isIso accepts a date", L.isIso("2026-12-24"), true);
+check("isIso rejects 2026-13-01", L.isIso("2026-13-01"), false);
+check("isIso rejects text", L.isIso("jutro"), false);
+check("advent grid has 24 dates", L.adventDates("2026-12-02").length, 24);
+check("advent grid starts on 1 Dec", L.adventDates("2026-12-02")[0], "2026-12-01");
+check("advent grid ends on 24 Dec", L.adventDates("2026-12-02")[23], "2026-12-24");
+check("mode on 24 Dec is advent", L.calendarMode("2026-12-24"), "advent");
+check("mode on 25 Dec is after", L.calendarMode("2026-12-25"), "after");
+check("mode on 31 Dec is after", L.calendarMode("2026-12-31"), "after");
+check("mode on 2 Dec is advent", L.calendarMode("2026-12-02"), "advent");
+check("phase past / today / future", [L.dayPhase("2026-12-01", "2026-12-02"), L.dayPhase("2026-12-02", "2026-12-02"), L.dayPhase("2026-12-03", "2026-12-02")], ["past", "today", "future"]);
+
+// ---- numbers
+check("parseNum comma", L.parseNum("1,5"), 1.5);
+check("parseNum dot", L.parseNum("40.25"), 40.25);
+check("parseNum empty is NaN", Number.isNaN(L.parseNum("")), true);
+check("parseNum text is NaN", Number.isNaN(L.parseNum("abc")), true);
+check("parseNum negative is NaN", Number.isNaN(L.parseNum("-3")), true);
+
+// ---- layers: the same rule as cafe_guest_drinks()
+const ING = {
+  esp: { id: "esp", name: "Espresso", category: "base", unit: "ml", color_hex: "#3B2416", kcal_per_100: 2 },
+  mil: { id: "mil", name: "Mleko", category: "milk", unit: "ml", color_hex: "#EFE6D8", kcal_per_100: 64 },
+  mat: { id: "mat", name: "Matcha", category: "base", unit: "g", color_hex: "#6E8B3D", kcal_per_100: 320 },
+  ice: { id: "ice", name: "Kostki lodu", category: "ice", unit: "szt", color_hex: "#DDEBF2", kcal_per_100: 0 },
+  cub: { id: "cub", name: "Kostki cukru", category: "topping", unit: "szt", color_hex: "#FFFFFF", kcal_per_100: 400 }
+};
+const items = [
+  { recipe_id: "r", ingredient_id: "mil", amount: 150, position: 2 },
+  { recipe_id: "r", ingredient_id: "ice", amount: 4, position: 0 },
+  { recipe_id: "r", ingredient_id: "esp", amount: 50, position: 1 }
+];
+check("layers: sorted by position, ice and pieces left out", L.layersOf(items, ING).map((l) => l.color_hex), ["#3B2416", "#EFE6D8"]);
+check("layers: share = amount / total (ml and g only)", L.layersOf(items, ING).map((l) => l.share), [0.25, 0.75]);
+check("layers: grams count like ml", L.layersOf([{ ingredient_id: "mat", amount: 3, position: 0 }, { ingredient_id: "esp", amount: 9, position: 1 }], ING).map((l) => l.share), [0.25, 0.75]);
+check("layers: thirds are rounded to 3 decimals", L.layersOf([0, 1, 2].map((p) => ({ ingredient_id: "esp", amount: 10, position: p })), ING).map((l) => l.share), [0.333, 0.333, 0.333]);
+check("layers: only ice → empty", L.layersOf([{ ingredient_id: "ice", amount: 4, position: 0 }], ING), []);
+check("layers: unknown ingredient is skipped", L.layersOf([{ ingredient_id: "zzz", amount: 4, position: 0 }], ING), []);
+check("layers: no items → empty", L.layersOf([], ING), []);
+check("layers never expose names or amounts", Object.keys(L.layersOf(items, ING)[0]).sort(), ["color_hex", "share"]);
+
+// ---- kcal: sum(amount × kcal / 100), whole kcal
+check("kcal: 50 ml espresso + 150 ml milk", L.kcalOf(items, ING), 97);          // 1 + 96
+check("kcal: 3 g matcha", L.kcalOf([{ ingredient_id: "mat", amount: 3 }], ING), 10); // 9.6
+check("kcal: pieces use kcal per 100 pieces", L.kcalOf([{ ingredient_id: "cub", amount: 2 }], ING), 8);
+check("kcal: rounds half up like round()", L.kcalOf([{ ingredient_id: "esp", amount: 25 }], ING), 1); // 0.5
+check("kcal: empty recipe is 0", L.kcalOf([], ING), 0);
+check("kcal: decimals in amounts", L.kcalOf([{ ingredient_id: "mil", amount: 180.5 }], ING), 116); // 115.52
+
+// ---- availability and sorting (cafe_recipe_availability)
+const ing2 = (id, name, extra = {}) => ({ id, name, name_key: name.toLowerCase(), category: "base", unit: "ml", color_hex: "#000000", kcal_per_100: 0, pantry_item_id: null, ...extra });
+const I = Object.fromEntries([
+  ing2("a", "Espresso"), ing2("b", "Mleko", { category: "milk" }), ing2("c", "Tonik", { category: "tonic" }), ing2("d", "Woda"),
+  ing2("e", "Kostki lodu", { category: "ice", unit: "szt" }), ing2("f", "Lód"), ing2("g", "Syrop", { category: "syrup", pantry_item_id: "p-syrop" })
+].map((x) => [x.id, x]));
+const pantry = [
+  { id: "p1", name: "espresso ", amount: 5, low: false },       // name match ignores case and spaces
+  { id: "p2", name: "Mleko", amount: 0, low: false },          // 0 = used up
+  { id: "p3", name: "Tonik", amount: null, low: true },        // flagged "Mało"
+  { id: "p-syrop", name: "Syrop klonowy", amount: null, low: false } // linked by id, different name
+];
+check("pantry rule: unknown amount counts", L.pantryHas({ amount: null, low: false }), true);
+check("pantry rule: zero does not", L.pantryHas({ amount: 0, low: false }), false);
+check("pantry rule: low does not", L.pantryHas({ amount: 3, low: true }), false);
+check("available by name (case and spaces ignored)", L.isAvailable(I.a, pantry), true);
+check("used up → missing", L.isAvailable(I.b, pantry), false);
+check("low → missing", L.isAvailable(I.c, pantry), false);
+check("water is always available", L.isAvailable(I.d, []), true);
+check("ice category is always available", L.isAvailable(I.e, []), true);
+check("lód by name is always available", L.isAvailable(I.f, []), true);
+check("explicit link wins over the name", L.isAvailable(I.g, pantry), true);
+check("explicit link to a missing pantry item → missing", L.isAvailable({ ...I.g, pantry_item_id: "gone" }, pantry), false);
+check("explicit link ignores a same-name pantry item", L.isAvailable({ ...I.a, pantry_item_id: "p2" }, pantry), false);
+
+const recipes = [{ id: "r1", name: "Zimna kawa" }, { id: "r2", name: "Latte" }, { id: "r3", name: "Ananas" }, { id: "r4", name: "Czysta woda" }];
+const rit = [
+  { recipe_id: "r1", ingredient_id: "a", amount: 40, position: 0 }, { recipe_id: "r1", ingredient_id: "e", amount: 4, position: 1 },
+  { recipe_id: "r2", ingredient_id: "a", amount: 40, position: 0 }, { recipe_id: "r2", ingredient_id: "b", amount: 150, position: 1 },
+  { recipe_id: "r3", ingredient_id: "c", amount: 100, position: 0 }, { recipe_id: "r3", ingredient_id: "b", amount: 100, position: 1 }, { recipe_id: "r3", ingredient_id: "a", amount: 20, position: 2 },
+  { recipe_id: "r4", ingredient_id: "d", amount: 200, position: 0 }, { recipe_id: "r4", ingredient_id: "f", amount: 3, position: 1 }
+];
+const av = L.availability(recipes, rit, I, pantry);
+check("availability: complete recipes first, then fewest missing, then name", av.map((x) => x.recipe_id), ["r4", "r1", "r2", "r3"]);
+check("availability: ice + espresso → can make", av.find((x) => x.recipe_id === "r1"), { recipe_id: "r1", can_make: true, missing_count: 0, missing: [] });
+check("availability: only water and ice → can make", av.find((x) => x.recipe_id === "r4").can_make, true);
+check("availability: one missing", av.find((x) => x.recipe_id === "r2"), { recipe_id: "r2", can_make: false, missing_count: 1, missing: ["Mleko"] });
+check("availability: missing names in pouring order", av.find((x) => x.recipe_id === "r3").missing, ["Tonik", "Mleko"]);
+check("availability: a doubled ingredient is listed once", L.availability([{ id: "x", name: "X" }], [{ recipe_id: "x", ingredient_id: "b", amount: 1, position: 0 }, { recipe_id: "x", ingredient_id: "b", amount: 1, position: 1 }], I, pantry)[0].missing, ["Mleko"]);
+check("availability: a recipe without items can be made", L.availability([{ id: "e", name: "E" }], [], I, pantry)[0].can_make, true);
+
+check("sortRecipes follows the availability rows", L.sortRecipes(recipes, av).map((r) => r.id), ["r4", "r1", "r2", "r3"]);
+check("sortRecipes: a recipe without a row goes last", L.sortRecipes([...recipes, { id: "r9", name: "Nowy" }], av).map((r) => r.id), ["r4", "r1", "r2", "r3", "r9"]);
+check("sortRecipes does not change its input", recipes.map((r) => r.id), ["r1", "r2", "r3", "r4"]);
+
+// ---- validation
+const okIng = { name: "Mleko", category: "milk", unit: "ml", color_hex: "#EFE6D8", kcal_per_100: "64" };
+check("ingredient ok", L.validateIngredient(okIng), "");
+check("ingredient: empty name", L.validateIngredient({ ...okIng, name: "  " }), "barista.err_name");
+check("ingredient: 61 characters", L.validateIngredient({ ...okIng, name: "x".repeat(61) }), "barista.err_name_long");
+check("ingredient: unknown category", L.validateIngredient({ ...okIng, category: "x" }), "barista.err_category");
+check("ingredient: unknown unit", L.validateIngredient({ ...okIng, unit: "l" }), "barista.err_unit");
+check("ingredient: bad color", L.validateIngredient({ ...okIng, color_hex: "red" }), "barista.err_color");
+check("ingredient: kcal above 900", L.validateIngredient({ ...okIng, kcal_per_100: "901" }), "barista.err_kcal");
+check("ingredient: kcal 900 is fine", L.validateIngredient({ ...okIng, kcal_per_100: "900" }), "");
+check("ingredient: kcal with a comma", L.validateIngredient({ ...okIng, kcal_per_100: "64,5" }), "");
+check("ingredient: kcal text", L.validateIngredient({ ...okIng, kcal_per_100: "dużo" }), "barista.err_kcal");
+const okRec = { name: "Latte", drink_type: "coffee", is_cold: false, notes: "", items: [{ ingredient_id: "a", amount: "40" }] };
+check("recipe ok", L.validateRecipe(okRec), "");
+check("recipe: empty name", L.validateRecipe({ ...okRec, name: "" }), "barista.err_name");
+check("recipe: unknown type", L.validateRecipe({ ...okRec, drink_type: "tea" }), "barista.err_type");
+check("recipe: no items", L.validateRecipe({ ...okRec, items: [] }), "barista.err_no_items");
+check("recipe: item without ingredient", L.validateRecipe({ ...okRec, items: [{ ingredient_id: "", amount: "1" }] }), "barista.err_item_ingredient");
+check("recipe: zero amount", L.validateRecipe({ ...okRec, items: [{ ingredient_id: "a", amount: "0" }] }), "barista.err_item_amount");
+check("recipe: empty amount", L.validateRecipe({ ...okRec, items: [{ ingredient_id: "a", amount: "" }] }), "barista.err_item_amount");
+check("recipe: amount 10000 is too much", L.validateRecipe({ ...okRec, items: [{ ingredient_id: "a", amount: "10000" }] }), "barista.err_item_amount");
+check("recipe: notes over 2000", L.validateRecipe({ ...okRec, notes: "x".repeat(2001) }), "barista.err_notes_long");
+
+// ---- ordering of layers and the database diff (items keep their id)
+check("move down", L.move(["a", "b", "c"], 0, 1), ["b", "a", "c"]);
+check("move up", L.move(["a", "b", "c"], 2, 1), ["a", "c", "b"]);
+check("move out of range changes nothing", L.move(["a", "b"], 1, 2), ["a", "b"]);
+check("move does not change its input", (() => { const l = ["a", "b"]; L.move(l, 0, 1); return l; })(), ["a", "b"]);
+const d = L.diffItems(["x1", "x2", "x3"], [{ id: "x3", ingredient_id: "k", amount: 1 }, { ingredient_id: "n", amount: 2 }, { id: "x1", ingredient_id: "m", amount: 3 }]);
+check("diff: kept rows are updated in place with their new position", d.update.map((x) => [x.id, x.position]), [["x3", 0], ["x1", 2]]);
+check("diff: new rows are inserted at their position", d.insert.map((x) => [x.ingredient_id, x.position]), [["n", 1]]);
+check("diff: only removed rows are deleted", d.remove, ["x2"]);
+check("diff: an unknown id is inserted, not updated", L.diffItems(["x1"], [{ id: "zz", ingredient_id: "k", amount: 1 }]).insert.length, 1);
+check("groupIngredients: category order, names sorted", L.groupIngredients([{ name: "Zimny", category: "milk" }, { name: "Cola", category: "base" }, { name: "Ananas", category: "base" }]).map((g) => [g.category, g.items.map((i) => i.name)]), [["base", ["Ananas", "Cola"]], ["milk", ["Zimny"]]]);
+check("dayName: override wins", L.dayName({ name_override: " Poranek " }, { name: "Latte" }), "Poranek");
+check("dayName: recipe name otherwise", L.dayName({ name_override: null }, { name: "Latte" }), "Latte");
+
+// ---- demo data: complete and consistent
+const seed = demoSeed("2026-12-06");
+check("demo: days before today are filled (1 to 5)", seed.days.map((x) => x.date), ["2026-12-01", "2026-12-02", "2026-12-03", "2026-12-04", "2026-12-05"]);
+check("demo: today is empty", seed.days.some((x) => x.date === "2026-12-06"), false);
+truthy("demo: every day points at a recipe", seed.days.every((x) => seed.recipes.some((r) => r.id === x.recipe_id)));
+truthy("demo: every item points at an ingredient and a recipe", seed.items.every((x) => seed.ingredients.some((i) => i.id === x.ingredient_id) && seed.recipes.some((r) => r.id === x.recipe_id)));
+truthy("demo: every rating points at a day", seed.ratings.every((x) => seed.days.some((d) => d.id === x.day_id)));
+truthy("demo: ratings are 1 to 5", seed.ratings.every((x) => x.cups >= 1 && x.cups <= 5));
+truthy("demo: ingredient ids are unique", new Set(seed.ingredients.map((i) => i.id)).size === seed.ingredients.length);
+check("demo: after advent only the first days exist", demoSeed("2026-12-27").days.length, 6);
+check("demo: before December nothing is rated into the future", demoSeed("2026-11-10").days.length, 3);
+
+// ---- the demo data layer, end to end (what a barista does in ?demo)
+state.demo = true;
+const data = getData();
+const snap = await data.load();
+truthy("data: snapshot has lookups", snap.ingById && snap.recipeById && snap.itemsByRecipe && snap.dayByDate);
+check("data: kcal is computed for every recipe", snap.recipes.every((r) => typeof snap.kcal[r.id] === "number"), true);
+check("data: availability has a row per recipe", snap.avail.length, snap.recipes.length);
+check("data: complete recipes come first", snap.avail.map((a) => a.can_make).join(","), snap.avail.map((a) => a.can_make).sort().reverse().join(","));
+check("data: pantry is readable", (await data.pantry()).length > 0, true);
+
+await data.saveIngredient({ name: "Syrop pistacjowy", category: "syrup", color_hex: "#A9C27A", kcal_per_100: 250, unit: "ml", pantry_item_id: "" });
+let s2 = await data.load();
+const pist = s2.ingredients.find((i) => i.name === "Syrop pistacjowy");
+truthy("data: ingredient added", pist);
+let dup = null; try { await data.saveIngredient({ name: " syrop PISTACJOWY ", category: "syrup", color_hex: "#A9C27A", kcal_per_100: 1, unit: "ml" }); } catch (e) { dup = e.code; }
+check("data: duplicate ingredient name → 23505", dup, "23505");
+check("data: 23505 has its own Polish text", baristaError({ code: "23505" }, "ingredient"), t("barista.err_dup_ingredient"));
+await data.saveIngredient({ id: pist.id, name: "Syrop pistacjowy", category: "syrup", color_hex: "#A9C27A", kcal_per_100: 300, unit: "ml", pantry_item_id: "p-van" });
+check("data: ingredient edited and linked", (await data.load()).ingById[pist.id].pantry_item_id, "p-van");
+
+const rid = await data.saveRecipe({ name: "Pistacjowe latte", drink_type: "coffee", is_cold: false, notes: "Test", items: [
+  { ingredient_id: pist.id, amount: 15 }, { ingredient_id: "i-esp", amount: 40 }, { ingredient_id: "i-mil", amount: 180 }] });
+s2 = await data.load();
+check("data: recipe added with 3 items in order", s2.itemsByRecipe[rid].map((x) => x.ingredient_id), [pist.id, "i-esp", "i-mil"]);
+check("data: kcal of the new recipe (15 × 3 + 0,8 + 115,2)", s2.kcal[rid], 161);
+const ids = s2.itemsByRecipe[rid].map((x) => x.id);
+await data.saveRecipe({ id: rid, name: "Pistacjowe latte", drink_type: "coffee", is_cold: true, notes: "", items: [
+  { id: ids[2], ingredient_id: "i-mil", amount: 200 }, { id: ids[0], ingredient_id: pist.id, amount: 15 }, { ingredient_id: "i-ice", amount: 4 }] });
+s2 = await data.load();
+check("data: editing keeps item ids (updated in place)", s2.itemsByRecipe[rid].filter((x) => ids.includes(x.id)).map((x) => x.id), [ids[2], ids[0]]);
+check("data: removed layer is gone", s2.itemsByRecipe[rid].some((x) => x.id === ids[1]), false);
+check("data: new order after the edit", s2.itemsByRecipe[rid].map((x) => x.ingredient_id), ["i-mil", pist.id, "i-ice"]);
+check("data: recipe turned cold", s2.recipeById[rid].is_cold, true);
+
+let inUse = null; try { await data.deleteIngredient(pist.id); } catch (e) { inUse = e.code; }
+check("data: ingredient in a recipe cannot be deleted (23503)", inUse, "23503");
+
+await data.setDay({ date: "2026-12-30", recipe_id: rid, name_override: " Zielony poranek " });
+s2 = await data.load();
+check("data: day created with a trimmed override", [s2.dayByDate["2026-12-30"].recipe_id, s2.dayByDate["2026-12-30"].name_override], [rid, "Zielony poranek"]);
+await data.setDay({ date: "2026-12-30", recipe_id: "r-lat", name_override: "" });
+s2 = await data.load();
+check("data: one drink per date, the second replaces the first", [s2.days.filter((x) => x.date === "2026-12-30").length, s2.dayByDate["2026-12-30"].recipe_id, s2.dayByDate["2026-12-30"].name_override], [1, "r-lat", null]);
+let recUse = null; try { await data.deleteRecipe("r-lat"); } catch (e) { recUse = e.code; }
+check("data: recipe used by a day cannot be deleted (23503)", recUse, "23503");
+check("data: 23503 maps to the shared Polish text", baristaError({ code: "23503" }), t("err_23503"));
+await data.deleteDay(s2.dayByDate["2026-12-30"].id);
+check("data: day deleted", (await data.load()).dayByDate["2026-12-30"], undefined);
+await data.deleteRecipe(rid);
+check("data: unused recipe deleted with its items", (await data.load()).items.some((x) => x.recipe_id === rid), false);
+await data.deleteIngredient(pist.id);
+check("data: unused ingredient deleted", (await data.load()).ingById[pist.id], undefined);
+
+// ---- text: every key the screens build dynamically exists
+const dynamic = [
+  ...L.CATEGORIES.map((c) => "barista.cat_" + c),
+  ...L.DRINK_TYPES.map((x) => "barista.type_" + x),
+  ...L.UNITS.flatMap((u) => ["barista.unit_" + u, "barista.unit_" + u + "_short", "barista.unit_" + u + "_100"]),
+  ...["ingredient", "day", "recipe", "item"].map((x) => "barista.err_dup_" + x),
+  ...["err_name", "err_name_long", "err_category", "err_unit", "err_color", "err_kcal", "err_type", "err_notes_long", "err_no_items", "err_item_ingredient", "err_item_amount"].map((x) => "barista." + x)
+];
+for (const k of dynamic) truthy("text exists: " + k, has(k));
+check("text: placeholders are filled", t("barista.missing", { list: "Tonik, Mleko" }), "brakuje: Tonik, Mleko");
+check("text: kcal", t("barista.kcal", { n: 112 }), "112 kcal");
+
+done();
+</script>
+</body>
+</html>
