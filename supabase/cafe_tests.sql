@@ -135,12 +135,13 @@ declare
   i_espresso uuid; i_milk uuid; i_ice uuid; i_syrup uuid; i_tonic uuid; i_water uuid;
   i_matcha uuid; i_oat uuid;
   -- recipes, items, days, orders
-  r_latte uuid; r_tonic uuid; r_matcha uuid; r_out uuid;
+  r_latte uuid; r_tonic uuid; r_matcha uuid; r_out uuid; r_blank uuid;
   ri_first uuid;
-  d_past uuid; d_today uuid; d_future uuid;
+  d_past uuid; d_today uuid; d_future uuid; d_blank uuid;
   o1 uuid; o2 uuid; o3 uuid; o4 uuid;
   d_out uuid;
   s text;
+  k0 text;
   fn text;
   step text := 'start';
   log jsonb := '[]'::jsonb;
@@ -414,6 +415,30 @@ begin
     d_today := pg_temp.ct_val(format($q$insert into public.cafe_days (date, recipe_id, name_override) values (public.cafe_today(), %L, 'Poranna latte') returning id$q$, r_latte))::uuid;
     d_future := pg_temp.ct_val(format($q$insert into public.cafe_days (date, recipe_id, name_override) values (public.cafe_today() + 1, %L, 'Niespodzianka jutra') returning id$q$, r_matcha))::uuid;
     log := log || pg_temp.ct_res(d_future is not null and d_today is not null and d_past is not null, 'B plans yesterday, today and tomorrow', null);
+
+    -- Optional amounts: a layer without an amount takes the average of the others.
+    -- Temporary recipe and day, removed again so later counts stay as they were.
+    r_blank := pg_temp.ct_val($q$insert into public.cafe_recipes (name, drink_type) values ('Bez ilości', 'coffee') returning id$q$)::uuid;
+    perform pg_temp.ct_exec(format($q$insert into public.cafe_recipe_items (recipe_id, ingredient_id, amount, position) values (%L, %L, 30, 0)$q$, r_blank, i_espresso));
+    d_blank := pg_temp.ct_val(format($q$insert into public.cafe_days (date, recipe_id) values (public.cafe_today() - 2, %L) returning id$q$, r_blank))::uuid;
+    k0 := pg_temp.ct_val(format('select kcal::text from public.cafe_recipe_kcal where recipe_id = %L', r_blank));
+    s := pg_temp.ct_exec(format($q$insert into public.cafe_recipe_items (recipe_id, ingredient_id, amount, position) values (%L, %L, null, 1)$q$, r_blank, i_milk));
+    log := log || pg_temp.ct_res(s = 'ok 1', 'a recipe item may have no amount', s);
+    s := pg_temp.ct_exec(format('update public.cafe_recipe_items set amount = 0 where recipe_id = %L and position = 1', r_blank));
+    log := log || pg_temp.ct_res(s like 'error 23514%', 'an amount of 0 is still rejected', s);
+    s := pg_temp.ct_exec(format('update public.cafe_recipe_items set amount = 10000 where recipe_id = %L and position = 1', r_blank));
+    log := log || pg_temp.ct_res(s like 'error 23514%', 'an amount of 10000 is still rejected', s);
+    s := pg_temp.ct_val(format($q$select (count(*) = 2 and bool_and((e->>'share')::numeric = 0.5))::text
+                                  from public.cafe_guest_drinks() g, jsonb_array_elements(g.layers) e where g.day_id = %L$q$, d_blank));
+    log := log || pg_temp.ct_res(s = 'true', 'empty amount takes the average of the others (30 + empty → 50/50)', s);
+    s := pg_temp.ct_val(format('select kcal::text from public.cafe_recipe_kcal where recipe_id = %L', r_blank));
+    log := log || pg_temp.ct_res(s = k0, 'kcal skips items without an amount', k0 || ' vs ' || s);
+    perform pg_temp.ct_exec(format('update public.cafe_recipe_items set amount = null where recipe_id = %L', r_blank));
+    s := pg_temp.ct_val(format($q$select (count(*) = 2 and bool_and((e->>'share')::numeric = 0.5))::text
+                                  from public.cafe_guest_drinks() g, jsonb_array_elements(g.layers) e where g.day_id = %L$q$, d_blank));
+    log := log || pg_temp.ct_res(s = 'true', 'all amounts empty → equal shares', s);
+    perform pg_temp.ct_exec(format('delete from public.cafe_days where id = %L', d_blank));
+    perform pg_temp.ct_exec(format('delete from public.cafe_recipes where id = %L', r_blank));
     s := pg_temp.ct_exec(format($q$insert into public.cafe_days (date, recipe_id) values (public.cafe_today(), %L)$q$, r_matcha));
     log := log || pg_temp.ct_res(s like 'error 23505%', 'one drink per day', s);
     s := pg_temp.ct_exec_now(format('delete from public.cafe_recipes where id = %L', r_latte));

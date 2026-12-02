@@ -67,22 +67,33 @@ export function parseNum(s) {
 // ---------------------------------------------------------------------------
 const byPosition = (a, b) => (a.position ?? 0) - (b.position ?? 0);
 
+// An amount is optional ("to taste"). Empty, zero or not a number all mean "no amount".
+export const amountOf = (v) => {
+  const n = typeof v === "number" ? v : parseNum(v);
+  return Number.isFinite(n) && n > 0 ? n : null;
+};
+
 // [{ color_hex, share }] from the bottom up, exactly as cafe_guest_drinks() builds them: only ml and g
-// ingredients that are not ice, share = amount / sum of those amounts, rounded to 3 decimals.
+// ingredients that are not ice, share = amount / sum of those amounts, rounded to 3 decimals. A layer
+// without an amount takes the average of the others (1 when none has an amount: equal shares).
 export function layersOf(items, ingById) {
   const rows = items.slice().sort(byPosition)
-    .map((it) => ({ it, ing: ingById[it.ingredient_id] }))
-    .filter((x) => x.ing && (x.ing.unit === "ml" || x.ing.unit === "g") && x.ing.category !== "ice" && Number(x.it.amount) > 0);
-  const total = rows.reduce((s, x) => s + Number(x.it.amount), 0);
+    .map((it) => ({ amount: amountOf(it.amount), ing: ingById[it.ingredient_id] }))
+    .filter((x) => x.ing && (x.ing.unit === "ml" || x.ing.unit === "g") && x.ing.category !== "ice");
+  const known = rows.filter((x) => x.amount != null);
+  const fill = known.length ? known.reduce((s, x) => s + x.amount, 0) / known.length : 1;
+  const eff = rows.map((x) => (x.amount != null ? x.amount : fill));
+  const total = eff.reduce((s, v) => s + v, 0);
   if (!total) return [];
-  return rows.map((x) => ({ color_hex: x.ing.color_hex, share: Math.round((Number(x.it.amount) / total) * 1000) / 1000 }));
+  return rows.map((x, i) => ({ color_hex: x.ing.color_hex, share: Math.round((eff[i] / total) * 1000) / 1000 }));
 }
 
 // Whole kcal: sum(amount × kcal_per_100 / 100), like the cafe_recipe_kcal view.
 export function kcalOf(items, ingById) {
   const sum = items.reduce((s, it) => {
     const ing = ingById[it.ingredient_id];
-    return ing ? s + Number(it.amount) * Number(ing.kcal_per_100) / 100 : s;
+    const a = amountOf(it.amount);
+    return ing && a != null ? s + a * Number(ing.kcal_per_100) / 100 : s;
   }, 0);
   return Math.round(sum);
 }
@@ -150,8 +161,12 @@ export function validateRecipe(f) {
   const items = f.items || [];
   if (!items.length) return "barista.err_no_items";
   for (const it of items) {
-    if (!it.ingredient_id) return "barista.err_item_ingredient";
-    const a = typeof it.amount === "number" ? it.amount : parseNum(it.amount);
+    if (!it.ingredient_id && !String(it.name ?? "").trim()) return "barista.err_item_ingredient";
+    if (String(it.name ?? "").trim().length > 60) return "barista.err_name_long";
+    // the amount may stay empty; when it is there it has to make sense
+    const raw = it.amount;
+    if (raw == null || raw === "") continue;
+    const a = typeof raw === "number" ? raw : parseNum(raw);
     if (Number.isNaN(a) || a <= 0 || a >= 10000) return "barista.err_item_amount";
   }
   return "";
@@ -190,3 +205,27 @@ export function groupIngredients(list) {
 
 // The shown name of a day: the override, else the recipe's name.
 export const dayName = (day, recipe) => (day && day.name_override && day.name_override.trim()) || (recipe && recipe.name) || "";
+
+// ---------------------------------------------------------------------------
+// New ingredients typed straight into a recipe: category and color guessed from the name.
+// ---------------------------------------------------------------------------
+const GUESS_CATEGORY = [
+  ["ice", /\b(lód|lod|lodu|lody|ice)\b|kostki lodu/],
+  ["tonic", /tonik|tonic/],
+  ["milk", /mleko|mleka|milk|napój (owsiany|sojowy|migdałowy|kokosowy)|owsiane|sojowe|migdałowe|kokosowe/],
+  ["syrup", /syrop|syrup|karmel|miód|miod|honey|sos /],
+  ["base", /espresso|kawa|kawy|coffee|cold brew|lungo|ristretto|americano|matcha|hojicha|herbat|\btea\b|woda|water/]
+];
+const GUESS_COLOR = [
+  [/matcha/, "#6E8B3D"], [/hojicha/, "#8A5A3B"], [/herbat|\btea\b/, "#B07A4B"], [/espresso|kawa|kawy|coffee|cold brew|lungo|ristretto|americano/, "#3B2416"],
+  [/woda|water/, "#C9DCE6"], [/tonik|tonic/, "#DCE8DD"], [/karmel/, "#C98A3E"], [/miód|miod|honey/, "#D9A441"],
+  [/kakao|cocoa|czekolad/, "#5C3A21"], [/śmietan|cream|piank/, "#FBF7EF"], [/lód|lod|ice/, "#DDEBF2"], [/mleko|milk|owsian/, "#EFE6D8"], [/syrop|syrup/, "#E8C27A"]
+];
+
+// { category, color_hex, unit, kcal_per_100 } for a name nobody has described yet. Doubt → topping.
+export function guessIngredient(name) {
+  const key = nameKey(name);
+  const hit = GUESS_CATEGORY.find(([, re]) => re.test(key));
+  const col = GUESS_COLOR.find(([re]) => re.test(key));
+  return { category: hit ? hit[0] : "topping", color_hex: col ? col[1] : "#C8B79E", unit: "ml", kcal_per_100: 0 };
+}

@@ -11,7 +11,7 @@ function cell(date, snap) {
   const n = Number(date.slice(8));
   const phase = dayPhase(date, snap.today);
   const day = snap.dayByDate[date];
-  const cls = "win " + phase + (day ? " filled" : " empty");
+  const cls = "win " + phase + (day ? " filled" : " vacant");
   if (!day) {
     return '<a class="' + cls + '" href="#plan/' + esc(date) + '" aria-label="' + esc(t("barista.add_for", { n })) + '">' +
       '<span class="n hand">' + n + '</span><span class="add">' + esc(t("barista.add_drink")) + "</span></a>";

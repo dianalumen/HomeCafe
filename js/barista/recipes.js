@@ -30,8 +30,7 @@ function paintRecipes(body, snap) {
   const list = sortRecipes(snap.recipes, snap.avail);
   const add = '<a class="btn" href="#recipe/new">' + esc(t("barista.new_recipe")) + "</a>";
   if (!list.length) {
-    body.innerHTML = emptyBlock(snap.ingredients.length ? t("barista.recipes_empty") : t("barista.recipes_need_ingredients"), "matcha",
-      snap.ingredients.length ? add : '<a class="btn" href="#ingredient/new">' + esc(t("barista.new_ingredient")) + "</a>");
+    body.innerHTML = emptyBlock(t("barista.recipes_empty"), "matcha", add);
     paintSlots(body);
     return;
   }

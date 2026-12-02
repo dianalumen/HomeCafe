@@ -68,6 +68,28 @@ check("layers: unknown ingredient is skipped", L.layersOf([{ ingredient_id: "zzz
 check("layers: no items → empty", L.layersOf([], ING), []);
 check("layers never expose names or amounts", Object.keys(L.layersOf(items, ING)[0]).sort(), ["color_hex", "share"]);
 
+// optional amounts: an empty layer takes the average of the others (like the SQL), equal shares when none has one
+check("layers: empty amount takes the average (30 + empty → 50/50)", L.layersOf([{ ingredient_id: "esp", amount: 30, position: 0 }, { ingredient_id: "mil", amount: "", position: 1 }], ING).map((l) => l.share), [0.5, 0.5]);
+check("layers: average of the others (10, 30, empty → 10/30/20)", L.layersOf([{ ingredient_id: "esp", amount: 10, position: 0 }, { ingredient_id: "mil", amount: 30, position: 1 }, { ingredient_id: "mat", amount: null, position: 2 }], ING).map((l) => l.share), [0.167, 0.5, 0.333]);
+check("layers: all empty → equal shares", L.layersOf([{ ingredient_id: "esp", amount: null, position: 0 }, { ingredient_id: "mil", amount: null, position: 1 }, { ingredient_id: "ice", amount: null, position: 2 }], ING).map((l) => l.share), [0.5, 0.5]);
+check("layers: zero counts as empty", L.layersOf([{ ingredient_id: "esp", amount: 0, position: 0 }, { ingredient_id: "mil", amount: 20, position: 1 }], ING).map((l) => l.share), [0.5, 0.5]);
+check("kcal: items without an amount add nothing", L.kcalOf([{ ingredient_id: "mil", amount: "" }, { ingredient_id: "esp", amount: 50 }], ING), 1);
+check("amountOf", [L.amountOf("1,5"), L.amountOf(""), L.amountOf(null), L.amountOf(0), L.amountOf(7)], [1.5, null, null, null, 7]);
+
+// ---- guessing a new ingredient from its name
+const g = (n) => L.guessIngredient(n);
+check("guess: mleko → milk", g("Mleko owsiane").category, "milk");
+check("guess: tonik → tonic", g("Tonik").category, "tonic");
+check("guess: lód → ice", g("Lód").category, "ice");
+check("guess: kostki lodu → ice", g("kostki lodu").category, "ice");
+check("guess: espresso → base", g("Espresso").category, "base");
+check("guess: kawa → base", g("Kawa z ekspresu").category, "base");
+check("guess: matcha → base, green", [g("Matcha").category, g("Matcha").color_hex], ["base", "#6E8B3D"]);
+check("guess: syrop → syrup", g("Syrop pistacjowy").category, "syrup");
+check("guess: unknown → topping with the default color", g("Cynamon"), { category: "topping", color_hex: "#C8B79E", unit: "ml", kcal_per_100: 0 });
+check("guess: unit is ml, kcal 0", [g("Mleko").unit, g("Mleko").kcal_per_100], ["ml", 0]);
+truthy("guess: always a valid category and color", ["", "x", "Bita śmietana", "Kakao"].every((n) => L.CATEGORIES.includes(g(n).category) && /^#[0-9A-Fa-f]{6}$/.test(g(n).color_hex)));
+
 // ---- kcal: sum(amount × kcal / 100), whole kcal
 check("kcal: 50 ml espresso + 150 ml milk", L.kcalOf(items, ING), 97);          // 1 + 96
 check("kcal: 3 g matcha", L.kcalOf([{ ingredient_id: "mat", amount: 3 }], ING), 10); // 9.6
@@ -140,7 +162,11 @@ check("recipe: unknown type", L.validateRecipe({ ...okRec, drink_type: "tea" }),
 check("recipe: no items", L.validateRecipe({ ...okRec, items: [] }), "barista.err_no_items");
 check("recipe: item without ingredient", L.validateRecipe({ ...okRec, items: [{ ingredient_id: "", amount: "1" }] }), "barista.err_item_ingredient");
 check("recipe: zero amount", L.validateRecipe({ ...okRec, items: [{ ingredient_id: "a", amount: "0" }] }), "barista.err_item_amount");
-check("recipe: empty amount", L.validateRecipe({ ...okRec, items: [{ ingredient_id: "a", amount: "" }] }), "barista.err_item_amount");
+check("recipe: an empty amount is allowed", L.validateRecipe({ ...okRec, items: [{ ingredient_id: "a", amount: "" }] }), "");
+check("recipe: a missing amount (null) is allowed", L.validateRecipe({ ...okRec, items: [{ ingredient_id: "a", amount: null }] }), "");
+check("recipe: a typed name instead of an ingredient id is allowed", L.validateRecipe({ ...okRec, items: [{ name: "Syrop klonowy", amount: "" }] }), "");
+check("recipe: a row with neither name nor ingredient", L.validateRecipe({ ...okRec, items: [{ name: "  ", amount: "5" }] }), "barista.err_item_ingredient");
+check("recipe: text in the amount is still an error", L.validateRecipe({ ...okRec, items: [{ ingredient_id: "a", amount: "dużo" }] }), "barista.err_item_amount");
 check("recipe: amount 10000 is too much", L.validateRecipe({ ...okRec, items: [{ ingredient_id: "a", amount: "10000" }] }), "barista.err_item_amount");
 check("recipe: notes over 2000", L.validateRecipe({ ...okRec, notes: "x".repeat(2001) }), "barista.err_notes_long");
 
@@ -203,6 +229,20 @@ check("data: editing keeps item ids (updated in place)", s2.itemsByRecipe[rid].f
 check("data: removed layer is gone", s2.itemsByRecipe[rid].some((x) => x.id === ids[1]), false);
 check("data: new order after the edit", s2.itemsByRecipe[rid].map((x) => x.ingredient_id), ["i-mil", pist.id, "i-ice"]);
 check("data: recipe turned cold", s2.recipeById[rid].is_cold, true);
+
+// typing names: an unknown name becomes an ingredient, a known one (any case) is reused, amounts may be empty
+const before = (await data.load()).ingredients.length;
+const rid2 = await data.saveRecipe({ name: "Z ręki", drink_type: "other", is_cold: false, notes: "", items: [
+  { name: "Syrop klonowy", amount: 10 }, { name: " MLEKO ", amount: null }, { ingredient_id: "i-esp", name: "Espresso", amount: "" }] });
+s2 = await data.load();
+check("data: typed names create only the missing ingredient", s2.ingredients.length, before + 1);
+const maple = s2.ingredients.find((i) => i.name === "Syrop klonowy");
+check("data: the new ingredient has a guessed category, color and ml", [maple.category, maple.color_hex, maple.unit, maple.kcal_per_100], ["syrup", "#E8C27A", "ml", 0]);
+check("data: a typed known name reuses the ingredient", s2.itemsByRecipe[rid2].map((x) => x.ingredient_id), [maple.id, "i-mil", "i-esp"]);
+check("data: empty amounts are stored as null", s2.itemsByRecipe[rid2].map((x) => x.amount), [10, null, null]);
+check("data: kcal ignores empty amounts (10 ml × 0 kcal)", s2.kcal[rid2], 0);
+check("data: the new ingredient is in the next snapshot (suggestions)", Boolean(s2.ingById[maple.id]), true);
+await data.deleteRecipe(rid2);
 
 let inUse = null; try { await data.deleteIngredient(pist.id); } catch (e) { inUse = e.code; }
 check("data: ingredient in a recipe cannot be deleted (23503)", inUse, "23503");

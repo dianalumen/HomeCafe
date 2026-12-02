@@ -42,16 +42,17 @@
 .chip { display: inline-block; padding: 4px 12px; border: 1.5px solid var(--ink); border-radius: 999px; font-size: 14px; font-weight: 600; }
 .chip.strong { background: var(--cobalt); border-color: var(--cobalt); color: var(--cream); }
 
-/* ---- calendar grid: 3 columns, 8 rows */
+/* ---- calendar grid: 3 columns, 8 rows. Cell states are .filled / .vacant: ".empty" is the shell's empty-state
+   class (margin-top, centered column) and must not be used on a cell. */
 .grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
 .grid > div { display: flex; }
 .win { flex: 1; position: relative; display: flex; flex-direction: column; min-height: 132px; height: 100%; padding: 8px 10px 10px; border: 2px solid var(--ink); border-radius: 18px; text-decoration: none; color: var(--ink); overflow: hidden; transition: transform .15s; }
 .win:active { transform: scale(.97); }
 .win .n { font-size: 30px; line-height: 1; }
-.win.empty { background: transparent; border-style: dashed; border-color: var(--line); justify-content: space-between; }
-.win.empty.today, .win.empty.past { border-style: solid; border-color: var(--ink); }
+.win.vacant { background: transparent; border-style: dashed; border-color: var(--line); justify-content: space-between; }
+.win.vacant.today, .win.vacant.past { border-style: solid; border-color: var(--ink); }
 .win .add { align-self: stretch; padding: 6px 4px; border-radius: 12px; background: var(--cobalt); color: var(--cream); text-align: center; font-size: 13px; font-weight: 700; line-height: 1.15; }
-.win.empty.future .add { background: transparent; color: var(--ink); border: 1.5px solid var(--ink); }
+.win.vacant.future .add { background: transparent; color: var(--ink); border: 1.5px solid var(--ink); }
 .win.filled { background: var(--cream-deep); }
 .win.today { box-shadow: 0 0 0 3px var(--accent); }
 .win-glass { position: absolute; top: 6px; right: 8px; width: 38px; }
@@ -161,3 +162,5 @@ select.fld { appearance: none; -webkit-appearance: none; padding-right: 36px; ba
 
 /* the shared toast shrinks to its box; keep one line for the barista's longer messages */
 .toast { width: max-content; text-align: center; }
+
+.newtag { margin: 0; padding: 0 4px; font-size: 13px; font-weight: 600; color: var(--cobalt); }
