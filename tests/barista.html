@@ -191,7 +191,15 @@ check("demo: today is empty", seed.days.some((x) => x.date === "2026-12-06"), fa
 truthy("demo: every day points at a recipe", seed.days.every((x) => seed.recipes.some((r) => r.id === x.recipe_id)));
 truthy("demo: every item points at an ingredient and a recipe", seed.items.every((x) => seed.ingredients.some((i) => i.id === x.ingredient_id) && seed.recipes.some((r) => r.id === x.recipe_id)));
 truthy("demo: every rating points at a day", seed.ratings.every((x) => seed.days.some((d) => d.id === x.day_id)));
-truthy("demo: ratings are 1 to 5", seed.ratings.every((x) => x.cups >= 1 && x.cups <= 5));
+truthy("demo: ratings are 1 to 5 (null allowed for one of the two)", seed.ratings.every((x) => [x.cups_layered, x.cups_mixed].every((v) => v === null || (v >= 1 && v <= 5)) && (x.cups_layered != null || x.cups_mixed != null)));
+truthy("demo: one rating has only the layered value", seed.ratings.some((x) => x.cups_mixed === null));
+check("ratingParts: both", L.ratingParts({ cups_layered: 4, cups_mixed: 5 }), { layered: 4, mixed: 5 });
+check("ratingParts: one missing", L.ratingParts({ cups_layered: null, cups_mixed: 3 }), { layered: null, mixed: 3 });
+check("ratingParts: no rating", L.ratingParts(undefined), { layered: null, mixed: null });
+check("ratingParts: out of range is ignored", L.ratingParts({ cups_layered: 6, cups_mixed: 0 }), { layered: null, mixed: null });
+check("ratingAverage: both", L.ratingAverage({ cups_layered: 4, cups_mixed: 5 }), 4.5);
+check("ratingAverage: only one", L.ratingAverage({ cups_layered: 3, cups_mixed: null }), 3);
+check("ratingAverage: none", L.ratingAverage(undefined), null);
 truthy("demo: ingredient ids are unique", new Set(seed.ingredients.map((i) => i.id)).size === seed.ingredients.length);
 check("demo: after advent only the first days exist", demoSeed("2026-12-27").days.length, 6);
 check("demo: before December nothing is rated into the future", demoSeed("2026-11-10").days.length, 3);
@@ -265,6 +273,7 @@ check("data: unused ingredient deleted", (await data.load()).ingById[pist.id], u
 
 // ---- text: every key the screens build dynamically exists
 const dynamic = [
+  ...["layered", "mixed", "layered_short", "mixed_short", "not_rated"].map((x) => "barista." + x),
   ...L.CATEGORIES.map((c) => "barista.cat_" + c),
   ...L.DRINK_TYPES.map((x) => "barista.type_" + x),
   ...L.UNITS.flatMap((u) => ["barista.unit_" + u, "barista.unit_" + u + "_short", "barista.unit_" + u + "_100"]),

@@ -54,3 +54,7 @@ Testy: `tests/barista.html` (156 sprawdzeń: daty, warstwy, kcal, dostępność 
 - **Kalendarz.** Przyczyna: komórka miała klasę `.empty`, tę samą co pusty stan z szablonu (`styles.css`: `margin-top: 36px`, kolumna wyśrodkowana), więc puste okienka były przesunięte o 24 px względem wypełnionego (dzień 1 „wystawał”). Klasa to teraz `.vacant`. Sprawdzone przy 375 px z napojem na dzień 1 i bez niego: wszystkie komórki w rzędzie na jednej wysokości.
 - Testy: `tests/barista.html` 183 sprawdzeń (przybyło: puste ilości, zgadywanie, tworzenie składników z nazw), `cafe_tests.sql` dostał 6 sprawdzeń na pustą ilość i udziały.
 - `tests/roles.html` ma na `main` 5 niepowiązanych porażek (guest ma dodatkowy widok `drink`, ekrany ranking i guest/calendar/library nie mają `data-slot`). To zmiany kroku 5, nie tej gałęzi.
+
+## Dwie oceny gościa (gałąź `barista-two-ratings`)
+
+Ekran napoju dnia pokazuje „Warstwowo” i „Po rozmieszaniu” (kubki + „n z 5”, brakująca ocena: „Nie oceniono.”) oraz wspólny komentarz. Kafelek kalendarza ma kompaktowo „W 4  R 5” (brakująca pominięta, etykieta dla czytnika opisuje obie). Pola `cups_layered` / `cups_mixed` z `cafe_ratings`; `logic.ratingParts()` i `ratingAverage()` (średnia gotowa do użycia, jeszcze niewyświetlana). Baza bez zmian. `tests/barista.html`: 196 sprawdzeń.

@@ -3,7 +3,7 @@
 import { t } from "../i18n.js";
 import { esc } from "../ui.js";
 import { getData, baristaError } from "./data.js";
-import { adventDates, calendarMode, dayPhase, dayName } from "./logic.js";
+import { adventDates, calendarMode, dayPhase, dayName, ratingParts } from "./logic.js";
 import { frame, screenHead, loadingBlock, errorBlock, paintSlots, glassThumb } from "./kit.js";
 import { renderDay } from "./day.js";
 
@@ -19,7 +19,12 @@ function cell(date, snap) {
   const recipe = snap.recipeById[day.recipe_id];
   const name = dayName(day, recipe);
   const r = snap.ratingByDay[day.id];
-  const rate = r ? '<span class="rate" aria-label="' + esc(t("cups_value", { n: r.cups, max: 5 })) + '"><b>' + r.cups + "</b>/5</span>"
+  const p = ratingParts(r);
+  // compact: "W 4  R 5" (a missing one is left out); the spoken label names both
+  const rate = r && (p.layered != null || p.mixed != null)
+    ? '<span class="rate" aria-label="' + esc([p.layered != null ? t("barista.layered") + ": " + p.layered : "", p.mixed != null ? t("barista.mixed") + ": " + p.mixed : ""].filter(Boolean).join(", ")) + '">' +
+      (p.layered != null ? '<span class="rv"><i>' + esc(t("barista.layered_short")) + "</i><b>" + p.layered + "</b></span>" : "") +
+      (p.mixed != null ? '<span class="rv"><i>' + esc(t("barista.mixed_short")) + "</i><b>" + p.mixed + "</b></span>" : "") + "</span>"
     : '<span class="rate none">' + esc(phase === "future" ? t("barista.planned") : t("barista.no_rating")) + "</span>";
   return '<a class="' + cls + '" href="#day/' + esc(date) + '" aria-label="' + esc(n + ": " + name) + '">' +
     '<span class="n hand">' + n + "</span>" +

@@ -203,6 +203,19 @@ export function groupIngredients(list) {
   })).filter((g) => g.items.length);
 }
 
+// The guest rates a drink twice: layered ("Warstwowo") and stirred ("Po rozmieszaniu"). Either may be empty.
+export function ratingParts(r) {
+  const ok = (v) => (Number.isInteger(v) && v >= 1 && v <= 5 ? v : null);
+  return r ? { layered: ok(r.cups_layered), mixed: ok(r.cups_mixed) } : { layered: null, mixed: null };
+}
+
+// Average of the ratings that exist (one decimal), or null.
+export function ratingAverage(r) {
+  const p = ratingParts(r);
+  const v = [p.layered, p.mixed].filter((x) => x != null);
+  return v.length ? Math.round((v.reduce((s, x) => s + x, 0) / v.length) * 10) / 10 : null;
+}
+
 // The shown name of a day: the override, else the recipe's name.
 export const dayName = (day, recipe) => (day && day.name_override && day.name_override.trim()) || (recipe && recipe.name) || "";
 

@@ -164,3 +164,10 @@ select.fld { appearance: none; -webkit-appearance: none; padding-right: 36px; ba
 .toast { width: max-content; text-align: center; }
 
 .newtag { margin: 0; padding: 0 4px; font-size: 13px; font-weight: 600; color: var(--cobalt); }
+
+/* two ratings: calendar window ("W 4  R 5") and the day screen */
+.win .rate { display: flex; gap: 10px; align-items: baseline; }
+.win .rate .rv { display: inline-flex; align-items: baseline; gap: 3px; }
+.win .rate i { font-style: normal; font-size: 11px; font-weight: 700; color: var(--muted); }
+.rating-line { margin-top: 10px; }
+.rating-line .rl { display: block; margin-bottom: 2px; font-size: 14px; font-weight: 700; }
