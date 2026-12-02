@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Manifest and icons tests</title>
+<style>body{font:15px/1.4 system-ui,sans-serif;margin:16px;background:#fff;color:#141414}h1{font-size:20px}.ok{color:#2e7d32}.bad{color:#B3261E;font-weight:600}code{font-size:13px}li{margin:2px 0}</style>
+</head>
+<body>
+<!-- Not deployed (not in the Pages allow-list). Open http://localhost:8000/tests/manifest.html -->
+<h1 id="sum">Running…</h1>
+<ul id="out"></ul>
+<script type="module">
+import { runner } from "./runner.js";
+const { check, truthy, done } = runner();
+
+const m = await (await fetch("../manifest.webmanifest")).json();
+check("name", m.name, "HomeCafe");
+check("theme_color", m.theme_color, "#2B3FB0");
+check("relative start_url and scope", [m.start_url, m.scope, m.id], ["./", "./", "./"]);
+check("display", m.display, "standalone");
+truthy("has a maskable icon", m.icons.some((i) => i.purpose === "maskable"));
+truthy("has 192 and 512 png", ["192x192", "512x512"].every((s) => m.icons.some((i) => i.sizes === s && i.type === "image/png")));
+for (const i of m.icons) {
+  const r = await fetch("../" + i.src);
+  truthy("icon exists " + i.src, r.ok);
+  if (i.type === "image/png") {
+    const bmp = await createImageBitmap(await r.blob());
+    check("icon size " + i.src, bmp.width + "x" + bmp.height, i.sizes);
+  }
+}
+const apple = await fetch("../icons/apple-touch-icon.png");
+truthy("apple-touch-icon exists", apple.ok);
+const html = await (await fetch("../index.html")).text();
+truthy("index.html links the manifest", html.includes("manifest.webmanifest"));
+truthy("index.html theme-color matches", html.includes("content=\"#2B3FB0\""));
+truthy("index.html has Polish lang", html.includes("lang=\"pl\""));
+truthy("fonts use display=swap", (html.match(/display=swap/g) || []).length >= 2);
+
+done();
+</script>
+</body>
+</html>

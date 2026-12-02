@@ -55,10 +55,46 @@ Ustalenia podjęte w tym kroku (do wiadomości kolejnych sesji):
 - **Zależność od Kuchni:** FK do `households(id)` i `pantry_items(id)` dodają wewnętrzne triggery RI po stronie tabel Kuchni. To skutek decyzji 3, a nie zmiana ich definicji. Test 1T powinien to uwzględnić przy diffie schematu.
 - **Nie zweryfikowano na żywej bazie.** Lokalnie nie ma Postgresa, więc SQL nie był uruchomiony. Pierwsze uruchomienie `cafe_schema.sql` i `cafe_tests.sql` robi użytkownik.
 
-## Akcje po Twojej stronie (⏸, jeszcze nie teraz)
+## Krok 2 zrobiony w repo (2.12.2026): szkielet PWA
 
-- Dodać sekrety `SUPABASE_URL` i `SUPABASE_KEY` w repo HomeCafe i włączyć Pages ze źródłem „GitHub Actions” (przed krokiem 2).
-- Dopisać `https://dianalumen.github.io/homecafe/**` (oraz `http://localhost:8000/**`) do *Redirect URLs* w Supabase.
+Gałąź `claude/step-2-shell-eb9807` (od `step-1-db`), PR do `step-1-db`. Wszystko sprawdzone lokalnie w przeglądarce (375 px, `?demo`, obie role). **Nie sprawdzono** logowania na prawdziwym Supabase ani ekranu „Brak dostępu” z prawdziwym kontem (tylko bramka wywołana ręcznie) ani SW na https.
+
+Pliki: `index.html`, `app.js`, `styles.css`, `sw.js`, `manifest.webmanifest`, `config.example.js`, `i18n/pl.js`, `icons/` (+ `tools/make_icons.py`), `js/`, `tests/`, `.github/workflows/pages.yml`.
+
+**Podział pod kroki 4 i 5 (równolegle, bez konfliktów):**
+
+- `js/barista/*` należy do kroku 4, `js/guest/*` do kroku 5. Każdy ekran to plik `{ mount(root, params), update?, unmount?, tab? }` (domyślny eksport), a `routes.js` roli (`tabs`, `views`, `home`) wylicza ekrany. Nowy ekran = nowy plik + wpis w `routes.js` swojej roli.
+- Wspólne (`js/shared/`: `router.js`, `nav.js`, `screen.js`), `app.js`, `index.html`, `sw.js`, `styles.css` i `i18n/pl.js` to pliki, które mogą dotykać oba kroki. Zasada: **dopisywać na końcu własnej sekcji, niczego nie przestawiać**. Teksty UI dopisuj pod komentarzem z nazwą kroku na końcu `i18n/pl.js`, style pod własnym nagłówkiem na końcu `styles.css` (albo osobny `js/<rola>/<rola>.css` podpięty w `index.html`).
+- Role ładują się na żądanie (`import()` w `app.js`), więc `index.html` i `SHELL` w `sw.js` **nie** wymieniają ekranów ról: SW zapisuje je do cache przy pierwszym załadowaniu. Workflow kopiuje cały `js/` i `i18n/`. Przy scalaniu dwóch gałęzi podbić `CACHE` w `sw.js` tylko raz.
+- Dane ekranów: osobne pliki `js/barista/data.js` i `js/guest/data.js` (dostają backend; `backend.sb` to klient Supabase). Dane demo: `js/barista/demo-data.js` i `js/guest/demo-data.js`. `js/backend.js` i `js/demo.js` zostają małe (logowanie, rola).
+- Miejsca na grafikę z kroku 3: `data-slot="glass|cups|beans|cup|doodle-cup"` w `emptyScreen()` i na ekranach logowania, oraz `<div id="fx-snow">` (stały, pełnoekranowy, `pointer-events: none`, widoczny tylko na ekranach kobaltowych `body.gate`).
+- Rola: `cafe_role()` przez RPC, potem `display_name` z `cafe_profiles` (kosmetyka, błąd ignorowany). `state.role`, `state.profile`, `state.user` w `js/state.js`.
+- Klucze `localStorage`: tylko przez `store()` z `js/ui.js` (prefiks `cafe.`). Używane: `cafe.tab.barista`, `cafe.tab.guest`, `cafe.demoRole`, `cafe.auth` (sesja Supabase).
+
+**Decyzje w tym kroku:**
+
+- Adres po wdrożeniu to `https://dianalumen.github.io/HomeCafe/` (repo nazywa się `HomeCafe`, wielką literą). Plan mówił `/homecafe/`. Apka używa ścieżek względnych, więc działa pod obiema, ale w Supabase (*Redirect URLs*, D-13) wpisz obie pisownie.
+- `theme_color` i `background_color` to `#2B3FB0`. Pasek statusu iOS: `black-translucent`.
+- Ikony: filiżanka kreską (krem na kobalcie), PNG 192/512, maskable 512, apple-touch 180, SVG. Zrobione skryptem `tools/make_icons.py` bez zależności.
+- Fonty: Inter Tight 400–800 + Caveat 500/700 z Google Fonts, `display=swap`, ładowane nieblokująco. Polskie znaki sprawdzone (test `tests/fonts.html` + wzrokowo).
+- Tekstura papieru: SVG `feTurbulence` w `body::before`, krycie 0,2 (0,22 na kobalcie), nie łapie dotyku.
+- Kolor akcentu `#D9792B` ma na kremie kontrast ok. 2,9:1, więc tylko na elementy graficzne i duży tekst, nie na małe napisy.
+- Wylogowanie: okrągły przycisk w nagłówku każdego ekranu (`screenHead()`).
+- SW: `homecafe-v1`, w `activate` kasuje tylko `homecafe-*`. Gdy Kuchnia skasuje nasz cache (D-11), a sieci nie ma, pokazuje wbudowaną stronę „Brak połączenia” z linkiem do `?demo`. W `?demo` offline działa z cache.
+- `?demo` startuje bez Supabase; przełącznik roli w banerze, `?demo&role=guest` wybiera rolę z adresu.
+- Testy (Kuchnia-style, strony HTML, bez runnera): `python3 -m http.server 8000`, potem `/tests/roles.html`, `i18n.html`, `store.html`, `sw.html`, `manifest.html`, `fonts.html` (fonts potrzebuje internetu). Wszystkie przechodzą: 55 + 26 + 10 + 8 + 18 + 8.
+- Lokalny serwer podglądu z `launch.json` nie startuje w tej sesji (brak dostępu do `~/Documents`), serwer uruchamiany z powłoki działa.
+
+## Akcje po Twojej stronie (⏸)
+
+- **Włączyć GitHub Pages:** repo HomeCafe → Settings → Pages → Source: **GitHub Actions**. Bez tego workflow się nie wdroży (API zwraca 404, Pages jeszcze nie ma). Sekrety `SUPABASE_URL` i `SUPABASE_KEY` już są. `SUPABASE_ANON_KEY` jest zbędny (nic go nie używa) i można go usunąć.
+- Deploy rusza po scaleniu do `main` (albo ręcznie: Actions → Deploy to GitHub Pages → Run workflow, z gałęzi `main`). PR kroku 2 celuje w `step-1-db`, więc `main` dostanie szkielet dopiero po scaleniu całego łańcucha.
+- **Redirect URL w Supabase (D-13):** Authentication → URL Configuration → Redirect URLs: dopisać `https://dianalumen.github.io/HomeCafe/**`, `https://dianalumen.github.io/homecafe/**` i `http://localhost:8000/**`. Site URL zostaje Kuchni. Bez tego „Nie pamiętam hasła” nie zadziała.
+
+## Akcje po Twojej stronie (⏸, wcześniejsze)
+
+
+- (Sekrety są dodane. Pages i Redirect URLs: patrz wyżej.)
 - **Teraz:** uruchomić `cafe_schema.sql`, `cafe_tests.sql`, wpisać role w `cafe_profiles` i uruchomić `cafe_seed.sql` według `docs/SETUP-DB.md`.
 - Klucze VAPID i webhook przed krokiem 6.
 
@@ -66,7 +102,8 @@ Ustalenia podjęte w tym kroku (do wiadomości kolejnych sesji):
 
 1. Ty: kroki z `docs/SETUP-DB.md` (schemat → testy → role → seed). Jeśli testy dadzą `FAIL`, wiersze `FAIL` wracają do sesji budującej (Opus) do poprawki.
 2. Krok 1T (Sonnet 5.5 · high): niezależny test bazy według `PLAN.md`, z diffem schematu Kuchni przed i po.
-3. Krok 2: szkielet PWA.
+3. Krok 2: szkielet PWA (zrobiony, patrz wyżej).
+4. Krok 3 (rysunki i animacje, Opus) i potem kroki 4 i 5 równolegle.
 
 ## Lista błędów z testów
 
