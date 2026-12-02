@@ -70,4 +70,12 @@ Ustalenia podjęte w tym kroku (do wiadomości kolejnych sesji):
 
 ## Lista błędów z testów
 
-(brak, testy jeszcze nie ruszyły)
+### Test 1T (2.12.2026, Sonnet 5.5, przegląd statyczny, szczegóły w `docs/TEST-1T.md`)
+
+Wynik: **0 FAIL, 8 RYZYK, 10 luk w testach.** Nie znaleziono drogi gościa do składników, ilości, kcal, notatek ani do dni z przyszłości. Obcy i anon nie mają dostępu. Kuchnia nietknięta (poza `add table` do publikacji i FK).
+
+- **R-1 (średnie)** gość ma pełny zapis do `pantry_items` Kuchni (D-02), więc może fałszować „dostępność”. Decyzja do podtrzymania.
+- **R-2 (średnie, krok 6)** `cafe_push_subscriptions.endpoint` bez allowlisty hostów: SSRF z Edge Function.
+- **R-3** trigger `cafe_ingredients_check_pantry` działa przed RLS jako wyrocznia (poprawka: kilka linii).
+- **R-4** Realtime DELETE nie podlega RLS (tylko `id`). **R-5** gość widzi `recipe_id` w `cafe_days`/`cafe_orders`. **R-6** brak limitu zamówień. **R-7** strażnik zamówień pomija inne role bazy. **R-8** `on delete restrict` może zablokować ręczne kasowanie household (do sprawdzenia zapytaniem Q6).
+- Do zrobienia przez użytkownika: zapytania Q1–Q6 z `TEST-1T.md` i test ręczny dwóch sesji (Realtime, PostgREST). Poprawki wracają do sesji budującej (Opus).
