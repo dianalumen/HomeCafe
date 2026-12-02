@@ -1,11 +1,4 @@
-// guest: ranking screen. Empty state until step 5; replace mount() with the real screen.
-import { t } from "../i18n.js";
-import { emptyScreen } from "../shared/screen.js";
+// guest: ranking screen. The ranking is shared with the barista: js/shared/ranking.js.
+import { rankingView } from "../shared/ranking.js";
 
-export default {
-  mount(root) {
-    root.innerHTML = emptyScreen({
-      kicker: t("ranking_kicker"), title: t("ranking_title"), accent: t("ranking_accent"), text: t("ranking_empty"), slot: "cups"
-    });
-  }
-};
+export default rankingView();

@@ -1,0 +1,33 @@
+/* Ranking (step 5), shared by both roles. Loaded by js/shared/ranking.js. */
+.rk { margin-top: 18px; }
+.rk-load { margin: 28px 0; text-align: center; color: var(--muted); }
+
+.rk-podium { list-style: none; margin: 8px 0 0; padding: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); align-items: end; gap: 6px; }
+.rk-win { display: flex; flex-direction: column; align-items: center; text-align: center; min-width: 0; animation: rise .5s var(--ease-out) both; animation-delay: var(--d, 0ms); }
+.rk-glass { width: 100%; max-width: 92px; }
+.rk-win.p1 .rk-glass { max-width: 108px; }
+.rk-glass .glass { width: 100%; }
+.rk-name { margin: 6px 0 2px; font-size: 22px; line-height: .95; color: var(--cobalt); overflow-wrap: anywhere; }
+.rk-win.p1 .rk-name { font-size: 26px; }
+.rk-cups { display: flex; flex-direction: column; align-items: center; }
+.rk-cups.cups .cups-row { gap: 0; }
+.rk-win .rk-cups.cups .cup { width: 17px; height: 17px; }
+.rk-avg { font-size: 13px; font-weight: 700; color: var(--ink); }
+.rk-step { position: relative; width: 100%; margin-top: 8px; }
+.rk-step .step { display: block; width: 100%; height: auto; overflow: visible; color: var(--ink); }
+.rk-place { position: absolute; left: 50%; bottom: 0; top: 0; display: grid; place-items: center; transform: translateX(-50%); font-size: 34px; line-height: 1; color: var(--ink); pointer-events: none; }
+.rk-win.p1 .rk-place { font-size: 42px; }
+
+.rk-list { list-style: none; margin: 22px 0 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
+.rk-row { display: grid; grid-template-columns: 28px 44px minmax(0, 1fr) auto; align-items: center; gap: 10px; padding: 8px 12px 8px 10px; border: 2px solid var(--ink); border-radius: 18px; background: var(--cream); }
+.rk-n { font-size: 26px; line-height: 1; text-align: center; color: var(--muted); }
+.rk-thumb { display: block; width: 44px; height: 54px; }
+.rk-thumb .glass { height: 100%; width: 100%; }
+.rk-info { display: flex; flex-direction: column; min-width: 0; }
+.rk-title { font-size: 24px; line-height: 1; color: var(--cobalt); overflow-wrap: anywhere; }
+.rk-date { font-size: 12px; color: var(--muted); }
+.rk-row .rk-cups { align-items: flex-end; }
+.rk-row .rk-cups.cups .cup { width: 15px; height: 15px; }
+.rk-row .rk-cups.cups .cups-row { gap: 0; }
+
+html[data-motion="reduce"] .rk-win { animation: none !important; }
