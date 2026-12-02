@@ -10,7 +10,7 @@ Każdy plik wklejasz **w całości** w nowe zapytanie (*New query*) i klikasz **
 |---|---|---|---|
 | 0 | (opcjonalnie) sprawdź, że oba konta są w tym samym domu Kuchni | zapytanie z sekcji „0” poniżej | dwa wiersze z **tym samym** `household_id` |
 | 1 | schemat | `supabase/cafe_schema.sql` | „Success. No rows returned” |
-| 2 | testy | `supabase/cafe_tests.sql` | wiersz 0: `PASS`, `SUMMARY`, „N passed, 0 failed” (ok. 190 sprawdzeń) |
+| 2 | testy | `supabase/cafe_tests.sql` | wiersz 0: `PASS`, `SUMMARY`, „N passed, 0 failed” (ok. 220 sprawdzeń) |
 | 3 | role | zapytanie z sekcji „3” poniżej | dwa wiersze: `barista` i `guest` |
 | 4 | przykładowe składniki | `supabase/cafe_seed.sql` | lista 13 składników |
 | 5 | (opcjonalnie) testy Kuchni | `supabase/tests.sql` z repo Kuchni | jak dotąd: wiersz 0 `PASS` |
@@ -72,23 +72,24 @@ Składnik o tej samej nazwie jest pomijany, więc ponowne uruchomienie niczego n
 - `cafe_role()` zwraca `barista`, `guest` albo nic. Wszystkie polityki opierają się na niej.
 - Gość dostaje napoje wyłącznie przez RPC `cafe_guest_drinks()`: `day_id`, `date`, `name`, `is_cold`
   i `layers` = `[{color_hex, share}]`, tylko dni do dziś (Europe/Warsaw). Tabele składników i przepisów
-  są dla gościa puste. W `cafe_days` gość widzi dni do dziś, a w nich `recipe_id` jako nieprzezroczysty identyfikator.
+  są dla gościa puste, tak samo `cafe_days`. Żaden wiersz, który gość może odczytać (także przez Realtime), nie zawiera `recipe_id` (R-5).
 - Kalorie: widok `cafe_recipe_kcal` (tylko barista; dla innych pusty).
 - Dostępność ze spiżarni: RPC `cafe_recipe_availability()` (tylko barista): `recipe_id`, `can_make`,
   `missing_count`, `missing` (nazwy brakujących), posortowane od przepisów kompletnych.
   Lód (kategoria `ice`) i woda zawsze są dostępne. Jeśli składnik ma `pantry_item_id`, liczy się ta pozycja,
   a jeśli nie ma, pozycja spiżarni o tej samej nazwie (bez względu na wielkość liter i spacje).
   Pozycja jest dostępna, gdy nie ma flagi „Mało” i jej ilość jest nieznana albo większa od zera.
-- Zamówienia: gość tworzy (`requested`, podaje `day_id`, przepis dopisuje baza), barista `accepted` → `ready`
+- Zamówienia: gość tworzy (`requested`, podaje tylko `day_id`; w `cafe_orders` nie ma `recipe_id`, barista znajduje przepis przez `cafe_days`), barista `accepted` → `ready`
   albo `declined`, gość `picked_up`. Inne przejścia baza odrzuca (`BAD_TRANSITION`).
-- Realtime: `cafe_orders`, `cafe_days`, `cafe_ratings`.
+- Realtime: `cafe_orders`, `cafe_days`, `cafe_ratings`. Gość nie dostaje zdarzeń z `cafe_days`, więc nowy napój dnia widzi po odświeżeniu `cafe_guest_drinks()` (np. po powrocie do apki).
+- Dzień, który ma zamówienia, nie da się usunąć (`23503`). Przepis dnia można zmienić.
 
 ## Kody błędów z bazy (dla UI)
 
 `NOT_SIGNED_IN`, `NO_PROFILE`, `FORBIDDEN`, `NOT_FOUND`, `BAD_TRANSITION`, `READ_ONLY`, `BAD_PANTRY_ITEM`,
 `NO_HOUSEHOLD` (tylko przy ręcznym dodawaniu roli).
 
-- `23503`: usunięcie przepisu albo składnika, który jest w użyciu. Te klucze obce są sprawdzane przy zatwierdzeniu
+- `23503`: usunięcie przepisu, składnika albo dnia, który jest w użyciu (dzień z zamówieniami). Te klucze obce są sprawdzane przy zatwierdzeniu
   transakcji (R-8), ale w PostgREST każde żądanie to osobna transakcja, więc błąd wraca w odpowiedzi na to samo żądanie.
 - `23505`: gość ma już otwarte zamówienie (`requested`, `accepted` albo `ready`) na ten sam dzień (R-6).
   UI pokazuje wtedy bieżące zamówienie zamiast tworzyć nowe. Ten sam kod wraca przy drugiej ocenie tego samego dnia

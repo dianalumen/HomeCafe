@@ -21,7 +21,8 @@
 --     household is their Kitchen household (cafe_role() is then 'barista' or
 --     'guest'). Signed in without that row = no access at all;
 --   * barista: reads and writes everything of the household;
---   * guest: never reads cafe_ingredients, cafe_recipes or cafe_recipe_items.
+--   * guest: never reads cafe_ingredients, cafe_recipes, cafe_recipe_items or
+--     cafe_days, and no row they can read carries a recipe id (TEST-1T R-5).
 --     Drinks reach the guest only through cafe_guest_drinks() (name, is_cold
 --     and color layers, days up to today in Europe/Warsaw). The guest writes
 --     only their own ratings, their own orders (ready -> picked_up) and their
@@ -52,13 +53,22 @@ $$;
 -- 1. Helpers that do not depend on cafe tables
 -- ---------------------------------------------------------------------------
 
+-- The calendar date in Europe/Warsaw at a given moment (DST included). Split
+-- out of cafe_today() so the tests can check midnight and DST edges (TEST-1T G-1).
+create or replace function public.cafe_date_at(p_at timestamptz)
+returns date
+language sql immutable set search_path = public
+as $$
+  select (p_at at time zone 'Europe/Warsaw')::date
+$$;
+
 -- "Today" for the advent calendar, always in Europe/Warsaw, never the phone's
 -- clock. A day opens at midnight Warsaw time.
 create or replace function public.cafe_today()
 returns date
 language sql stable set search_path = public
 as $$
-  select (now() at time zone 'Europe/Warsaw')::date
+  select public.cafe_date_at(now())
 $$;
 
 -- updated_at on every update; the client uses (id, updated_at) to skip the
@@ -203,16 +213,18 @@ create table if not exists public.cafe_ratings (
 create index if not exists cafe_ratings_household_idx
   on public.cafe_ratings (household_id, day_id);
 
--- Orders. The guest orders a drink they have had (day_id); the trigger copies
--- the day's recipe_id, so the guest never sends or needs a recipe id. Status
--- changes are checked by cafe_orders_guard(): see section 4.
+-- Orders. The guest orders a drink they have had, by day_id only. There is no
+-- recipe_id here on purpose (TEST-1T R-5): the guest reads and gets realtime
+-- events for their orders, and must not learn recipe ids. The barista finds
+-- the recipe through cafe_days. A day with orders cannot be deleted (deferred
+-- NO ACTION, like the other "in use" keys). Status changes are checked by
+-- cafe_orders_guard(): see section 4.
 create table if not exists public.cafe_orders (
   id              uuid primary key default gen_random_uuid(),
   household_id    uuid not null default public.current_household()
                   references public.households (id) on delete cascade,
   guest_id        uuid not null default auth.uid() references auth.users (id) on delete cascade,
-  day_id          uuid,
-  recipe_id       uuid not null,
+  day_id          uuid not null,
   status          text not null default 'requested'
                   check (status in ('requested', 'accepted', 'ready', 'picked_up', 'declined')),
   note            text check (char_length(note) <= 300),
@@ -221,12 +233,23 @@ create table if not exists public.cafe_orders (
   ready_at        timestamptz,
   created_at      timestamptz not null default now(),
   updated_at      timestamptz not null default now(),
-  foreign key (household_id, day_id)
-    references public.cafe_days (household_id, id) on delete set null (day_id),
-  constraint cafe_orders_recipe_fkey foreign key (household_id, recipe_id)
-    references public.cafe_recipes (household_id, id)
+  constraint cafe_orders_day_fkey foreign key (household_id, day_id)
+    references public.cafe_days (household_id, id)
     on delete no action deferrable initially deferred
 );
+
+-- Upgrade of databases created before TEST-1T R-5: drop the recipe_id column
+-- (with its foreign key) and make day_id required where the data allows it.
+alter table public.cafe_orders drop column if exists recipe_id;
+do $$
+begin
+  if exists (select 1 from public.cafe_orders where day_id is null) then
+    raise notice 'cafe_orders has rows without day_id; day_id stays nullable until they are fixed';
+  else
+    alter table public.cafe_orders alter column day_id set not null;
+  end if;
+end
+$$;
 
 create index if not exists cafe_orders_household_status_idx
   on public.cafe_orders (household_id, status);
@@ -238,8 +261,9 @@ create unique index if not exists cafe_orders_one_open_per_day
   on public.cafe_orders (guest_id, day_id)
   where status in ('requested', 'accepted', 'ready');
 
--- Upgrade of databases created before TEST-1T R-8: the three "in use" foreign
--- keys used to be ON DELETE RESTRICT (not deferrable) under default names.
+-- Upgrade of databases created before TEST-1T R-8 / R-5: the "in use" foreign
+-- keys used to be ON DELETE RESTRICT (orders -> days: SET NULL), not
+-- deferrable, under default names.
 -- Drop any non-deferrable foreign key on those columns and add the named,
 -- deferred one when it is missing. Touches cafe_ tables only.
 do $$
@@ -251,7 +275,7 @@ begin
     select * from (values
       ('cafe_recipe_items', 'cafe_recipe_items_ingredient_fkey', 'ingredient_id', 'cafe_ingredients'),
       ('cafe_days',         'cafe_days_recipe_fkey',             'recipe_id',     'cafe_recipes'),
-      ('cafe_orders',       'cafe_orders_recipe_fkey',           'recipe_id',     'cafe_recipes')
+      ('cafe_orders',       'cafe_orders_day_fkey',              'day_id',        'cafe_days')
     ) as v (tbl, con, col, ref)
   loop
     for c in
@@ -307,6 +331,23 @@ as $$
   from public.cafe_profiles p
   where p.user_id = auth.uid()
     and p.household_id = public.current_household()
+$$;
+
+-- Is this day of the caller's household open, i.e. dated up to today
+-- (Warsaw), for a caller with a HomeCafe role? Used by the rating policies and
+-- the order guard, because the guest cannot read cafe_days (TEST-1T R-5).
+-- Security definer: it reads cafe_days without the caller's RLS and answers
+-- only yes or no.
+create or replace function public.cafe_day_open(p_day_id uuid)
+returns boolean
+language sql stable security definer set search_path = public
+as $$
+  select exists (
+    select 1 from public.cafe_days d
+    where d.id = p_day_id
+      and d.household_id = public.current_household()
+      and d.date <= public.cafe_today()
+      and public.cafe_role() is not null)
 $$;
 
 
@@ -371,25 +412,22 @@ create or replace trigger cafe_ingredients_pantry
   for each row execute function public.cafe_ingredients_check_pantry();
 
 -- cafe_orders: the order life cycle (docs/SPEC.md "Zamówienia").
---   guest   inserts:  -> requested  (only for a day up to today; recipe_id is
---                                    copied from the day)
+--   guest   inserts:  -> requested  (only for a day up to today)
 --   barista updates:  requested -> accepted   (accepted_at = now())
 --                     accepted  -> ready      (ready_at = now())
 --                     requested | accepted -> declined (with barista_message)
 --   guest   updates:  ready -> picked_up
 -- Anything else raises BAD_TRANSITION. Who sent the change decides which
 -- columns may change: the guest never writes barista_message, the barista never
--- writes note, nobody rewrites guest_id, day_id, recipe_id or the timestamps.
--- Only client roles (anon, authenticated) are checked: the SQL Editor, the
--- service role (Edge Function) and foreign-key actions (day deleted -> day_id
--- set null, run as the table owner) pass through.
+-- writes note, nobody rewrites guest_id, day_id or the timestamps.
+-- Only client roles (anon, authenticated) are checked: the SQL Editor and the
+-- service role (Edge Function) pass through.
 create or replace function public.cafe_orders_guard()
 returns trigger
 language plpgsql set search_path = public
 as $$
 declare
-  v_role   text;
-  v_recipe uuid;
+  v_role text;
 begin
   if current_user not in ('anon', 'authenticated') then
     return new;
@@ -403,14 +441,11 @@ begin
       raise exception 'FORBIDDEN';
     end if;
     if new.status <> 'requested' then raise exception 'BAD_TRANSITION'; end if;
-    -- The guest can read only days up to today (RLS); check the date anyway.
-    select d.recipe_id into v_recipe
-    from public.cafe_days d
-    where d.id = new.day_id
-      and d.household_id = new.household_id
-      and d.date <= public.cafe_today();
-    if v_recipe is null then raise exception 'NOT_FOUND'; end if;
-    new.recipe_id       := v_recipe;
+    if new.day_id is null
+       or new.household_id is distinct from public.current_household()
+       or not public.cafe_day_open(new.day_id) then
+      raise exception 'NOT_FOUND';
+    end if;
     new.barista_message := null;
     new.accepted_at     := null;
     new.ready_at        := null;
@@ -422,7 +457,6 @@ begin
      or new.household_id <> old.household_id
      or new.guest_id <> old.guest_id
      or new.day_id is distinct from old.day_id
-     or new.recipe_id <> old.recipe_id
      or new.created_at <> old.created_at then
     raise exception 'READ_ONLY';
   end if;
@@ -510,10 +544,9 @@ begin
 end
 $$;
 
--- cafe_days: the barista does everything; the guest reads days up to today
--- (Warsaw). The guest sees recipe_id there only as an opaque id: the recipe
--- tables stay closed to them. Drink names and layers come from
--- cafe_guest_drinks().
+-- cafe_days: barista only. The guest has no policy here (TEST-1T R-5), so
+-- recipe_id never reaches them, not even through realtime: drink names and
+-- layers come from cafe_guest_drinks() only.
 drop policy if exists "cafe barista" on public.cafe_days;
 create policy "cafe barista" on public.cafe_days
   for all to authenticated
@@ -523,11 +556,6 @@ create policy "cafe barista" on public.cafe_days
               and (select public.cafe_role()) = 'barista');
 
 drop policy if exists "cafe guest reads open days" on public.cafe_days;
-create policy "cafe guest reads open days" on public.cafe_days
-  for select to authenticated
-  using (household_id = (select public.current_household())
-         and (select public.cafe_role()) = 'guest'
-         and cafe_days.date <= (select public.cafe_today()));
 
 grant select, insert, update, delete on public.cafe_days to authenticated;
 
@@ -545,10 +573,7 @@ create policy "cafe guest inserts own rating" on public.cafe_ratings
   with check (household_id = (select public.current_household())
               and (select public.cafe_role()) = 'guest'
               and user_id = (select auth.uid())
-              and exists (select 1 from public.cafe_days d
-                          where d.id = cafe_ratings.day_id
-                            and d.household_id = cafe_ratings.household_id
-                            and d.date <= (select public.cafe_today())));
+              and public.cafe_day_open(cafe_ratings.day_id));
 
 drop policy if exists "cafe guest updates own rating" on public.cafe_ratings;
 create policy "cafe guest updates own rating" on public.cafe_ratings
@@ -559,10 +584,7 @@ create policy "cafe guest updates own rating" on public.cafe_ratings
   with check (household_id = (select public.current_household())
               and (select public.cafe_role()) = 'guest'
               and user_id = (select auth.uid())
-              and exists (select 1 from public.cafe_days d
-                          where d.id = cafe_ratings.day_id
-                            and d.household_id = cafe_ratings.household_id
-                            and d.date <= (select public.cafe_today())));
+              and public.cafe_day_open(cafe_ratings.day_id));
 
 drop policy if exists "cafe guest deletes own rating" on public.cafe_ratings;
 create policy "cafe guest deletes own rating" on public.cafe_ratings
@@ -617,8 +639,9 @@ create policy "cafe own push subscriptions" on public.cafe_push_subscriptions
 grant select, insert, update, delete on public.cafe_push_subscriptions to authenticated;
 
 -- Realtime: orders (status bar), days and ratings (both phones). Realtime
--- applies the same RLS per subscriber, so the guest gets no event for a future
--- day. DELETE events carry only the id.
+-- applies the same RLS per subscriber: the guest gets no cafe_days events at
+-- all, and order / rating rows carry no recipe id. DELETE events carry only
+-- the id.
 do $$
 declare
   t text;
@@ -780,12 +803,16 @@ revoke execute on function public.cafe_profiles_fill_household()   from public, 
 revoke execute on function public.cafe_ingredients_check_pantry()  from public, anon, authenticated;
 revoke execute on function public.cafe_orders_guard()              from public, anon, authenticated;
 
+revoke execute on function public.cafe_date_at(timestamptz)        from public, anon;
 revoke execute on function public.cafe_today()                     from public, anon;
+revoke execute on function public.cafe_day_open(uuid)              from public, anon;
 revoke execute on function public.cafe_role()                      from public, anon;
 revoke execute on function public.cafe_guest_drinks()              from public, anon;
 revoke execute on function public.cafe_recipe_availability()       from public, anon;
 
+grant execute on function public.cafe_date_at(timestamptz)         to authenticated;
 grant execute on function public.cafe_today()                      to authenticated;
+grant execute on function public.cafe_day_open(uuid)               to authenticated;
 grant execute on function public.cafe_role()                       to authenticated;
 grant execute on function public.cafe_guest_drinks()               to authenticated;
 grant execute on function public.cafe_recipe_availability()        to authenticated;

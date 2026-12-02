@@ -139,6 +139,7 @@ declare
   ri_first uuid;
   d_past uuid; d_today uuid; d_future uuid;
   o1 uuid; o2 uuid; o3 uuid; o4 uuid;
+  d_out uuid;
   s text;
   fn text;
   step text := 'start';
@@ -149,6 +150,8 @@ declare
   secret_tables constant text[] := array['cafe_ingredients', 'cafe_recipes', 'cafe_recipe_items'];
   client_calls constant text[] := array[
     'select public.cafe_today()::text',
+    'select public.cafe_date_at(now())::text',
+    'select public.cafe_day_open(gen_random_uuid())::text',
     'select public.cafe_role()',
     'select count(*) from public.cafe_guest_drinks()',
     'select count(*) from public.cafe_recipe_availability()',
@@ -252,10 +255,45 @@ begin
 
     s := pg_temp.ct_val($q$
       select string_agg(conname, ', ' order by conname) from pg_constraint
-      where conname in ('cafe_recipe_items_ingredient_fkey', 'cafe_days_recipe_fkey', 'cafe_orders_recipe_fkey')
+      where conname in ('cafe_recipe_items_ingredient_fkey', 'cafe_days_recipe_fkey', 'cafe_orders_day_fkey')
         and contype = 'f' and condeferrable and condeferred and confdeltype = 'a'$q$);
-    log := log || pg_temp.ct_res(s = 'cafe_days_recipe_fkey, cafe_orders_recipe_fkey, cafe_recipe_items_ingredient_fkey',
-      'the 3 "in use" foreign keys are NO ACTION, deferred (R-8)', s);
+    log := log || pg_temp.ct_res(s = 'cafe_days_recipe_fkey, cafe_orders_day_fkey, cafe_recipe_items_ingredient_fkey',
+      'the 3 "in use" foreign keys are NO ACTION, deferred (R-8, R-5)', s);
+
+    -- R-5: no recipe id in any row the guest can read.
+    s := pg_temp.ct_val($q$
+      select string_agg(table_name || '.' || column_name, ', ') from information_schema.columns
+      where table_schema = 'public' and column_name = 'recipe_id'
+        and table_name in ('cafe_orders', 'cafe_ratings', 'cafe_profiles', 'cafe_push_subscriptions')$q$);
+    log := log || pg_temp.ct_res(s = 'NULL', 'guest-readable tables have no recipe_id column (R-5)', s);
+    s := pg_temp.ct_val($q$select string_agg(policyname, ', ') from pg_policies
+                           where schemaname = 'public' and tablename = 'cafe_days' and policyname <> 'cafe barista'$q$);
+    log := log || pg_temp.ct_res(s = 'NULL', 'cafe_days has only the barista policy (R-5)', 'other policies: ' || s);
+
+    -- G-4: the exact list of client-callable cafe functions, and search_path on
+    -- every security definer one.
+    s := pg_temp.ct_val($q$
+      select string_agg(p.oid::regprocedure::text, ', ' order by p.oid::regprocedure::text) from pg_proc p
+      where p.pronamespace = 'public'::regnamespace and p.proname like 'cafe\_%'
+        and has_function_privilege('authenticated', p.oid, 'execute')$q$);
+    log := log || pg_temp.ct_res(s = 'cafe_date_at(timestamp with time zone), cafe_day_open(uuid), cafe_guest_drinks(), cafe_recipe_availability(), cafe_role(), cafe_today()',
+      'authenticated can run exactly the 6 known cafe functions (G-4)', s);
+    s := pg_temp.ct_val($q$
+      select string_agg(p.oid::regprocedure::text, ', ') from pg_proc p
+      where p.pronamespace = 'public'::regnamespace and p.proname like 'cafe\_%' and p.prosecdef
+        and not exists (select 1 from unnest(coalesce(p.proconfig, '{}')) c where c like 'search_path=%')$q$);
+    log := log || pg_temp.ct_res(s = 'NULL', 'every security definer cafe function pins search_path (G-4)', 'without: ' || s);
+
+    -- G-1: Warsaw dates around midnight and both DST switches.
+    s := pg_temp.ct_val($q$
+      select string_agg(public.cafe_date_at(t)::text, ' ' order by t) from unnest(array[
+        '2026-03-28 22:59:00+00', '2026-03-28 23:30:00+00',
+        '2026-07-01 21:59:00+00', '2026-07-01 22:00:00+00',
+        '2026-10-24 21:59:00+00', '2026-10-24 22:30:00+00',
+        '2026-12-01 22:59:00+00', '2026-12-01 23:30:00+00']::timestamptz[]) t$q$);
+    log := log || pg_temp.ct_res(
+      s = '2026-03-28 2026-03-29 2026-07-01 2026-07-02 2026-10-24 2026-10-25 2026-12-01 2026-12-02',
+      'cafe_date_at(): midnight in Warsaw in winter, summer and on both DST days (G-1)', s);
 
     s := pg_temp.ct_val($q$
       select string_agg(c.conrelid::regclass::text || '.' || c.conname, ', ') from pg_constraint c
@@ -266,8 +304,9 @@ begin
     log := log || pg_temp.ct_res(s like 'CREATE UNIQUE INDEX%', 'one open order per guest and day is a unique index (R-6)', s);
 
     s := pg_temp.ct_val($q$
-      select (public.cafe_today() = (now() at time zone 'Europe/Warsaw')::date)::text$q$);
-    log := log || pg_temp.ct_res(s = 'true', 'cafe_today() is the date in Europe/Warsaw', s);
+      select (public.cafe_today() = public.cafe_date_at(now())
+              and public.cafe_today() = (now() at time zone 'Europe/Warsaw')::date)::text$q$);
+    log := log || pg_temp.ct_res(s = 'true', 'cafe_today() is cafe_date_at(now()), the date in Europe/Warsaw', s);
 
     -- -----------------------------------------------------------------------
     step := '1 fake users and households';
@@ -447,7 +486,9 @@ begin
     log := log || pg_temp.ct_res(s like '%FORBIDDEN%', 'G cannot call cafe_recipe_availability()', s);
 
     s := pg_temp.ct_val('select count(*) from public.cafe_days');
-    log := log || pg_temp.ct_res(s = '2', 'G sees 2 days (yesterday, today) in cafe_days', s);
+    log := log || pg_temp.ct_res(s = '0', 'G reads no rows of cafe_days, not even today (R-5)', s);
+    s := pg_temp.ct_val('select count(*) from public.cafe_guest_drinks()');
+    log := log || pg_temp.ct_res(s = '2', 'G gets yesterday and today through cafe_guest_drinks()', s);
     s := pg_temp.ct_val(format('select count(*) from public.cafe_days where id = %L or date > public.cafe_today()', d_future));
     log := log || pg_temp.ct_res(s = '0', 'G does not see tomorrow in cafe_days', s);
     s := pg_temp.ct_exec(format($q$insert into public.cafe_days (date, recipe_id) values (public.cafe_today() + 5, %L)$q$, r_latte));
@@ -518,14 +559,20 @@ begin
     perform pg_temp.ct_as(u_g);
     o1 := pg_temp.ct_val(format($q$insert into public.cafe_orders (day_id, note) values (%L, 'Mniej mleka') returning id$q$, d_today))::uuid;
     log := log || pg_temp.ct_res(o1 is not null, 'G orders today''s drink (requested)', null);
-    o2 := pg_temp.ct_val(format($q$insert into public.cafe_orders (day_id, recipe_id) values (%L, %L) returning id$q$, d_past, r_matcha))::uuid;
+    s := pg_temp.ct_exec(format($q$update public.cafe_orders set note = 'Jednak więcej mleka' where id = %L$q$, o1));
+    log := log || pg_temp.ct_res(s like '%BAD_TRANSITION%', 'G cannot edit the note of a placed order (G-5a)', s);
+    o2 := pg_temp.ct_val(format($q$insert into public.cafe_orders (day_id, accepted_at, ready_at) values (%L, now(), now()) returning id$q$, d_past))::uuid;
     log := log || pg_temp.ct_res(o2 is not null, 'G orders yesterday''s drink', null);
+    s := pg_temp.ct_val(format('select (accepted_at is null and ready_at is null)::text from public.cafe_orders where id = %L', o2));
+    log := log || pg_temp.ct_res(s = 'true', 'accepted_at / ready_at sent by the guest are dropped (G-5b)', s);
+    s := pg_temp.ct_exec(format('insert into public.cafe_orders (day_id, recipe_id) values (%L, %L)', d_past, r_matcha));
+    log := log || pg_temp.ct_res(s like 'error 42703%', 'orders have no recipe_id: the guest cannot send one (R-5)', s);
     s := pg_temp.ct_exec(format('insert into public.cafe_orders (day_id) values (%L)', d_today));
     log := log || pg_temp.ct_res(s like 'error 23505%', 'a second open order for the same day is refused (R-6)', s);
     s := pg_temp.ct_exec(format('insert into public.cafe_orders (day_id) values (%L)', d_future));
     log := log || pg_temp.ct_res(s like '%NOT_FOUND%', 'G cannot order tomorrow''s drink', s);
-    s := pg_temp.ct_exec(format('insert into public.cafe_orders (recipe_id) values (%L)', r_latte));
-    log := log || pg_temp.ct_res(s like '%NOT_FOUND%', 'G cannot order by recipe id alone', s);
+    s := pg_temp.ct_exec($q$insert into public.cafe_orders (note) values ('Bez dnia')$q$);
+    log := log || pg_temp.ct_res(s like '%NOT_FOUND%' or s like 'error 23502%', 'an order needs a day', s);
     s := pg_temp.ct_exec(format($q$insert into public.cafe_orders (day_id, status) values (%L, 'ready')$q$, d_today));
     log := log || pg_temp.ct_res(s like '%BAD_TRANSITION%', 'a new order must start as requested', s);
     s := pg_temp.ct_exec(format('insert into public.cafe_orders (day_id, guest_id) values (%L, %L)', d_today, u_g2));
@@ -544,24 +591,24 @@ begin
     log := log || pg_temp.ct_res(s = 'ok 0', 'G2 cannot touch G''s orders', s);
 
     perform pg_temp.ct_as(u_b);
-    s := pg_temp.ct_val(format('select recipe_id from public.cafe_orders where id = %L', o2));
-    log := log || pg_temp.ct_res(s = r_tonic::text, 'the order''s recipe comes from the day, not from the guest', s);
+    s := pg_temp.ct_val(format('select d.recipe_id from public.cafe_orders o join public.cafe_days d on d.id = o.day_id where o.id = %L', o2));
+    log := log || pg_temp.ct_res(s = r_tonic::text, 'B finds the order''s recipe through its day', s);
     s := pg_temp.ct_val('select count(*) from public.cafe_orders');
     log := log || pg_temp.ct_res(s = '2', 'B sees both orders', s);
     s := pg_temp.ct_exec(format('insert into public.cafe_orders (day_id) values (%L)', d_today));
     log := log || pg_temp.ct_res(s like '%FORBIDDEN%' or s like 'error 42501%', 'B cannot place an order', s);
     s := pg_temp.ct_exec(format($q$update public.cafe_orders set status = 'ready' where id = %L$q$, o1));
     log := log || pg_temp.ct_res(s like '%BAD_TRANSITION%', 'B cannot skip requested -> ready', s);
-    s := pg_temp.ct_exec(format($q$update public.cafe_orders set status = 'accepted' where id = %L$q$, o1));
+    s := pg_temp.ct_exec(format($q$update public.cafe_orders set status = 'accepted', accepted_at = '2000-01-01' where id = %L$q$, o1));
     log := log || pg_temp.ct_res(s = 'ok 1', 'B accepts: requested -> accepted', s);
-    s := pg_temp.ct_val(format('select (accepted_at is not null)::text from public.cafe_orders where id = %L', o1));
-    log := log || pg_temp.ct_res(s = 'true', 'accepted_at is set', s);
+    s := pg_temp.ct_val(format($q$select (accepted_at > now() - interval '1 minute')::text from public.cafe_orders where id = %L$q$, o1));
+    log := log || pg_temp.ct_res(s = 'true', 'accepted_at is set by the database, not by the client (G-5b)', s);
     s := pg_temp.ct_exec(format($q$update public.cafe_orders set note = 'Zmieniona' where id = %L$q$, o1));
     log := log || pg_temp.ct_res(s like '%BAD_TRANSITION%' or s like '%READ_ONLY%', 'B cannot rewrite the guest''s note', s);
     s := pg_temp.ct_exec(format($q$update public.cafe_orders set status = 'ready', note = 'Zmieniona' where id = %L$q$, o1));
     log := log || pg_temp.ct_res(s like '%READ_ONLY%', 'B cannot rewrite the note while changing status', s);
-    s := pg_temp.ct_exec(format($q$update public.cafe_orders set status = 'ready', recipe_id = %L where id = %L$q$, r_matcha, o1));
-    log := log || pg_temp.ct_res(s like '%READ_ONLY%', 'B cannot swap the recipe of an order', s);
+    s := pg_temp.ct_exec(format($q$update public.cafe_orders set status = 'ready', day_id = %L where id = %L$q$, d_past, o1));
+    log := log || pg_temp.ct_res(s like '%READ_ONLY%', 'B cannot move an order to another day', s);
     s := pg_temp.ct_exec(format($q$update public.cafe_orders set status = 'ready' where id = %L$q$, o1));
     log := log || pg_temp.ct_res(s = 'ok 1', 'B marks ready: accepted -> ready', s);
     s := pg_temp.ct_val(format('select (ready_at is not null)::text from public.cafe_orders where id = %L', o1));
@@ -570,6 +617,8 @@ begin
     log := log || pg_temp.ct_res(s like '%BAD_TRANSITION%', 'B cannot mark picked_up (the guest does)', s);
     s := pg_temp.ct_exec(format($q$update public.cafe_orders set status = 'declined', barista_message = 'Brak toniku' where id = %L$q$, o2));
     log := log || pg_temp.ct_res(s = 'ok 1', 'B declines with a message: requested -> declined', s);
+    s := pg_temp.ct_exec(format($q$update public.cafe_orders set barista_message = 'Inna wiadomość' where id = %L$q$, o2));
+    log := log || pg_temp.ct_res(s like '%BAD_TRANSITION%', 'B cannot change barista_message without a status change (G-5d)', s);
     s := pg_temp.ct_exec(format('delete from public.cafe_orders where id = %L', o2));
     log := log || pg_temp.ct_res(s like 'error 42501%', 'nobody deletes orders (B)', s);
 
@@ -584,6 +633,19 @@ begin
     log := log || pg_temp.ct_res(s like '%BAD_TRANSITION%', 'a declined order stays declined', s);
     s := pg_temp.ct_val(format('select status || '' '' || barista_message from public.cafe_orders where id = %L', o2));
     log := log || pg_temp.ct_res(s = 'declined Brak toniku', 'G sees the decline and the barista''s message', s);
+    s := pg_temp.ct_val($q$select string_agg(k, ',' order by k) from (select distinct jsonb_object_keys(to_jsonb(o)) k from public.cafe_orders o) x$q$);
+    log := log || pg_temp.ct_res(s !~ 'recipe', 'the guest''s order rows carry no recipe field (R-5, realtime sends the same row)', s);
+    s := pg_temp.ct_val($q$
+      select concat_ws(' ',
+        (select jsonb_agg(to_jsonb(x))::text from public.cafe_orders x),
+        (select jsonb_agg(to_jsonb(x))::text from public.cafe_ratings x),
+        (select jsonb_agg(to_jsonb(x))::text from public.cafe_profiles x),
+        (select jsonb_agg(to_jsonb(x))::text from public.cafe_days x),
+        (select jsonb_agg(to_jsonb(x))::text from public.cafe_push_subscriptions x),
+        (select jsonb_agg(to_jsonb(x))::text from public.cafe_guest_drinks() x))$q$);
+    log := log || pg_temp.ct_res(position(r_latte::text in s) = 0 and position(r_tonic::text in s) = 0
+                                 and position(r_matcha::text in s) = 0,
+      'no recipe id anywhere in what the guest can read (R-5)', left(s, 200));
     o3 := pg_temp.ct_val(format('insert into public.cafe_orders (day_id) values (%L) returning id', d_past))::uuid;
 
     perform pg_temp.ct_as(u_b);
@@ -591,13 +653,12 @@ begin
     s := pg_temp.ct_exec(format($q$update public.cafe_orders set status = 'declined' where id = %L$q$, o3));
     log := log || pg_temp.ct_res(s = 'ok 1', 'B declines an accepted order: accepted -> declined', s);
 
-    -- Deleting a day keeps the orders (day_id -> null) and drops its ratings.
-    s := pg_temp.ct_exec(format('delete from public.cafe_days where id = %L', d_past));
-    log := log || pg_temp.ct_res(s = 'ok 1', 'B deletes yesterday''s day', s);
-    s := pg_temp.ct_val(format('select coalesce(day_id::text, ''null'') || '' '' || status from public.cafe_orders where id = %L', o2));
-    log := log || pg_temp.ct_res(s = 'null declined', 'its orders stay, with day_id null', s);
-    s := pg_temp.ct_val('select count(*) from public.cafe_ratings');
-    log := log || pg_temp.ct_res(s = '1', 'its ratings are gone', s);
+    -- A day with orders stays (the barista finds the order's recipe through it);
+    -- a day without orders can be deleted.
+    s := pg_temp.ct_exec_now(format('delete from public.cafe_days where id = %L', d_past));
+    log := log || pg_temp.ct_res(s like 'error 23503%', 'a day with orders cannot be deleted', s);
+    s := pg_temp.ct_exec_now(format('delete from public.cafe_days where id = %L', d_future));
+    log := log || pg_temp.ct_res(s = 'ok 1', 'B deletes tomorrow''s day (no orders)', s);
 
     -- -----------------------------------------------------------------------
     step := '7 profiles and push subscriptions';
@@ -660,6 +721,22 @@ begin
       log := log || pg_temp.ct_res(s = 'ok 0' or s like 'error 42501%', 'M updates no rows of ' || fn, s);
     end loop;
 
+    -- G-3: G moves to another Kitchen household; their profile (still for H)
+    -- stops counting.
+    perform pg_temp.ct_admin();
+    update public.household_members set household_id = h2 where user_id = u_g;
+    perform pg_temp.ct_as(u_g);
+    s := pg_temp.ct_val('select public.cafe_role()');
+    log := log || pg_temp.ct_res(s = 'NULL', 'G in another household has no cafe role (G-3)', s);
+    s := pg_temp.ct_val('select count(*) from public.cafe_guest_drinks()');
+    log := log || pg_temp.ct_res(s like '%NO_PROFILE%', 'G in another household gets NO_PROFILE (G-3)', s);
+    s := pg_temp.ct_val(format('select count(*) from public.cafe_ratings where household_id = %L', h));
+    log := log || pg_temp.ct_res(s = '0', 'G in another household reads no ratings of H (G-3)', s);
+    s := pg_temp.ct_val(format('select count(*) from public.cafe_orders where household_id = %L', h));
+    log := log || pg_temp.ct_res(s = '0', 'G in another household reads not even their own old orders (G-3)', s);
+    perform pg_temp.ct_admin();
+    update public.household_members set household_id = h where user_id = u_g;
+
     -- -----------------------------------------------------------------------
     step := '9 outsider from another household';
     perform pg_temp.ct_as(u_o);
@@ -682,6 +759,12 @@ begin
     r_out := pg_temp.ct_val($q$insert into public.cafe_recipes (name) values ('Obca kawa') returning id$q$)::uuid;
     s := pg_temp.ct_exec_now(format('insert into public.cafe_recipe_items (recipe_id, ingredient_id, amount) values (%L, %L, 10)', r_out, i_milk));
     log := log || pg_temp.ct_res(s like 'error 23503%', 'O cannot use H''s ingredient in their recipe', s);
+    d_out := pg_temp.ct_val(format($q$insert into public.cafe_days (date, recipe_id) values (public.cafe_today() - 3, %L) returning id$q$, r_out))::uuid;
+    perform pg_temp.ct_as(u_g);
+    s := pg_temp.ct_exec(format('insert into public.cafe_orders (day_id) values (%L)', d_out));
+    log := log || pg_temp.ct_res(s like '%NOT_FOUND%', 'G cannot order a day of another household (G-5c)', s);
+    s := pg_temp.ct_exec(format('insert into public.cafe_ratings (day_id, cups) values (%L, 5)', d_out));
+    log := log || pg_temp.ct_res(s like 'error 42501%' or s like 'error 23503%', 'G cannot rate a day of another household', s);
 
     -- -----------------------------------------------------------------------
     step := '10 signed out and no user id';

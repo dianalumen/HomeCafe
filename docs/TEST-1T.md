@@ -112,6 +112,9 @@ Zob. sekcja 4.
   dopisać do `DISCREPANCIES.md`, że dostępność jest informacją pomocniczą; (2) UI baristy nie traktuje
   `can_make = false` jako blokady; (3) osobne household dla gościa to inna architektura (cofnięcie D-02).
 
+> **Decyzja użytkowniczki (2.12.2026): R-1 zostaje bez zmian.** To świadoma decyzja. Spiżarnia należy do Kuchni,
+> a polityk Kuchni HomeCafe nie zmienia (D-01, D-02). Dostępność przepisów jest dla baristy tylko informacją pomocniczą.
+
 ### R-2. Push: dowolny `endpoint` i `unique` globalny (średnie przed krokiem 6)
 
 - Gdzie: schema:237 (`check (endpoint ~ '^https://' ...)`, `unique`), polityka schema:548–555.
@@ -162,6 +165,10 @@ Zob. sekcja 4.
 - Poprawka (opcjonalna): przenieść `recipe_id` do tabeli tylko dla baristy (`cafe_day_recipes(day_id, recipe_id)`),
   a zamówienia kopiować przez trigger do tej samej tabeli. Albo zaakceptować i zapisać w `DISCREPANCIES.md`.
   Kolumnowe granty tu nie pomogą, bo barista i gość to ta sama rola bazy `authenticated`.
+
+> **Decyzja użytkowniczki (2.12.2026): R-5 naprawione, `recipe_id` schowane przed gościem.** Gość nie ma już polityki na
+> `cafe_days` (zero wierszy, zero zdarzeń Realtime), a `cafe_orders` nie ma kolumny `recipe_id`. Zamówienie składa się
+> po `day_id`, a barista znajduje przepis przez `cafe_days`. Szczegóły w `PROGRESS.md`.
 
 ### R-6. Brak limitu zamówień (niskie)
 

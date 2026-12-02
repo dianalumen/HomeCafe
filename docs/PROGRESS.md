@@ -85,5 +85,18 @@ Wynik: **0 FAIL, 8 RYZYK, 10 luk w testach.** Nie znaleziono drogi gościa do sk
 - **R-3 naprawione.** `cafe_ingredients_check_pantry()` przy niepustym `pantry_item_id` najpierw sprawdza, czy klient (`role` = `anon`/`authenticated`) jest baristą własnego domu. Jeśli nie, zwraca `FORBIDDEN`, więc nie da się już sprawdzić przed RLS, czy dane id pozycji spiżarni istnieje. Funkcja jest `security definer`, dlatego warunek czyta ustawienie `role`, a nie `current_user`. Testy: gość i członek bez profilu dostają tę samą odpowiedź dla losowego i dla istniejącego id.
 - **R-6 naprawione.** Unikalny indeks częściowy `cafe_orders_one_open_per_day (guest_id, day_id) where status in ('requested','accepted','ready')`. Drugie otwarte zamówienie na ten sam dzień daje `23505` (opisane w `SETUP-DB.md`). Testy: drugie zamówienie jest odrzucone, a po odbiorze można zamówić ponownie. Jeśli w bazie byłyby już dwa otwarte zamówienia na ten sam dzień, indeks się nie utworzy (dziś danych brak).
 - **R-8 naprawione zachowawczo.** Q6 nie zostało uruchomione, bo ta sesja nie ma dostępu do bazy, więc nie wiadomo, czy błąd faktycznie występował. Trzy klucze obce „w użyciu” (`cafe_recipe_items → cafe_ingredients`, `cafe_days → cafe_recipes`, `cafe_orders → cafe_recipes`) dostały nazwy (`*_ingredient_fkey`, `*_recipe_fkey`) i `on delete no action deferrable initially deferred`. Blok `DO` w schemacie podmienia stare klucze `RESTRICT` w już utworzonej bazie (wyłącznie na tabelach `cafe_*`). Usunięcie używanego przepisu albo składnika nadal daje `23503`, tylko przy zatwierdzeniu żądania. Testy: helper `ct_exec_now` wymusza sprawdzenie odroczonych kluczy, testy statyczne pilnują, że żaden klucz `cafe_*` nie jest `RESTRICT`, a nowy krok 11 kasuje cały dom H z danymi HomeCafe i sprawdza, że nic nie zostało. Krok 11 zastępuje Q6.
-- R-1, R-2, R-4, R-5, R-7: bez zmian.
-- **Do zrobienia przez użytkowniczkę:** ponownie uruchomić `cafe_schema.sql`, a potem `cafe_tests.sql`. Wiersz 0 powinien pokazać `PASS` (ok. 200 sprawdzeń, 0 failed).
+- **R-5 naprawione (decyzja użytkowniczki).** Gość nie dostaje `recipe_id` żadną drogą, także przez Realtime:
+  - `cafe_days` jest tylko dla baristy (polityka gościa usunięta), a napoje gość dostaje wyłącznie z `cafe_guest_drinks()`;
+  - z `cafe_orders` usunięto kolumnę `recipe_id` (`drop column if exists` przy ponownym uruchomieniu schematu), a `day_id` jest wymagane. Barista znajduje przepis przez `cafe_days`;
+  - FK `cafe_orders_day_fkey` ma `no action deferrable initially deferred`, więc dnia z zamówieniami nie da się usunąć (`23503`), bo zamówienie straciłoby przepis. Zmienić przepis dnia można;
+  - nowa funkcja `cafe_day_open(day_id)` (security definer, tak/nie) zastępuje w politykach ocen i w strażniku zamówień czytanie `cafe_days` przez gościa;
+  - skutek dla kroku 5: gość nie dostaje zdarzeń Realtime z `cafe_days`. Nowy napój dnia widzi po odświeżeniu `cafe_guest_drinks()` (`visibilitychange`, start, północ).
+- **R-1 bez zmian (świadoma decyzja użytkowniczki).** Spiżarnia należy do Kuchni, a jej polityk nie zmieniamy. Gość jako członek domu ma do niej pełny dostęp, więc dostępność przepisów jest dla baristy tylko informacją pomocniczą. Adnotacja dopisana też w `TEST-1T.md`.
+- R-2, R-4, R-7: bez zmian.
+- **Nowe testy z raportu:**
+  - G-1: `cafe_date_at(timestamptz)` sprawdzone dla północy zimą i latem oraz w dniach zmiany czasu;
+  - G-3: gość przeniesiony do innego domu w Kuchni traci rolę i dostęp;
+  - G-4: dokładna lista funkcji `cafe_*` dostępnych dla `authenticated` i `search_path` we wszystkich `security definer`;
+  - G-5: notatka gościa po złożeniu zamówienia, `accepted_at`/`ready_at` od klienta, dzień z innego domu, `barista_message` bez zmiany statusu, drugie otwarte zamówienie;
+  - R-5: brak `recipe_id` w kolumnach i w całej treści, którą gość może odczytać.
+- **Do zrobienia przez użytkowniczkę:** ponownie uruchomić `cafe_schema.sql`, a potem `cafe_tests.sql`. Wiersz 0 powinien pokazać `PASS` (ok. 220 sprawdzeń, 0 failed).
