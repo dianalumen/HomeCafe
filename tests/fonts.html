@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="pl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Font tests</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Caveat:wght@500;700&family=Inter+Tight:wght@400;500;600;700;800&display=swap">
+<style>
+  body{font:15px/1.4 system-ui,sans-serif;margin:16px;background:#F4EFE6;color:#1B2559}
+  h1{font-size:20px} .ok{color:#2e7d32} .bad{color:#B3261E;font-weight:600} code{font-size:13px} li{margin:2px 0}
+  .s{font-size:34px;line-height:1.2;margin:6px 0}
+  .tight{font-family:"Inter Tight",sans-serif;font-weight:800} .hand{font-family:"Caveat",cursive;font-weight:700}
+</style>
+</head>
+<body>
+<!-- Not deployed. Needs internet (Google Fonts). Open http://localhost:8000/tests/fonts.html -->
+<h1 id="sum">Running…</h1>
+<div class="s tight">ąęśżźćńół ĄĘŚŻŹĆŃÓŁ</div>
+<div class="s hand">ąęśżźćńół ĄĘŚŻŹĆŃÓŁ</div>
+<div class="s tight">Zażółć gęślą jaźń</div>
+<div class="s hand">Zażółć gęślą jaźń</div>
+<ul id="out"></ul>
+<script type="module">
+import { runner } from "./runner.js";
+const { check, truthy, done } = runner();
+const PL = "ąęśżźćńółĄĘŚŻŹĆŃÓŁ";
+const ctx = document.createElement("canvas").getContext("2d");
+const w = (font, ch) => { ctx.font = font; return ctx.measureText(ch).width; };
+
+// Load each face with the Polish letters, then compare with the bare fallback: if the font really has
+// the glyph, its width differs from the fallback's (monospace is wide, so it never matches by chance).
+for (const [name, weight] of [["Inter Tight", 400], ["Inter Tight", 800], ["Caveat", 500], ["Caveat", 700]]) {
+  const spec = weight + " 40px \"" + name + "\"";
+  let loaded = [];
+  try { loaded = await document.fonts.load(spec, PL); } catch (e) { /* offline */ }
+  truthy(name + " " + weight + " loaded (needs internet)", loaded.length > 0);
+  const missing = [...PL].filter((ch) => w(spec + ", monospace", ch) === w("40px monospace", ch));
+  check(name + " " + weight + " has all Polish letters", missing, []);
+}
+done();
+</script>
+</body>
+</html>

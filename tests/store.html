@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>UI helper tests</title>
+<style>body{font:15px/1.4 system-ui,sans-serif;margin:16px;background:#fff;color:#141414}h1{font-size:20px}.ok{color:#2e7d32}.bad{color:#B3261E;font-weight:600}code{font-size:13px}li{margin:2px 0}</style>
+</head>
+<body>
+<!-- Not deployed (not in the Pages allow-list). Open http://localhost:8000/tests/store.html -->
+<h1 id="sum">Running…</h1>
+<ul id="out"></ul>
+<script type="module">
+import { runner } from "./runner.js";
+const { check, truthy, done } = runner();
+
+import { esc, store, errorText } from "../js/ui.js";
+import { t } from "../js/i18n.js";
+
+check("esc escapes markup", esc("<b a=\"x\">&\x27"), "&lt;b a=&quot;x&quot;&gt;&amp;&#39;");
+check("esc null", esc(null), "");
+
+// localStorage keys carry the cafe. prefix (the origin is shared with other apps).
+store("test", "1");
+check("store reads back", store("test"), "1");
+check("stored under the cafe. prefix", localStorage.getItem("cafe.test"), "1");
+check("no unprefixed key", localStorage.getItem("test"), null);
+store("test", null);
+check("store removes", store("test"), null);
+
+check("errorText NO_PROFILE", errorText({ message: "NO_PROFILE" }), t("err_NO_PROFILE"));
+check("errorText FK violation", errorText({ code: "23503", message: "x" }), t("err_23503"));
+check("errorText network", errorText(new Error("Failed to fetch")), t("toast_not_saved"));
+check("errorText unknown", errorText("boom"), t("err_generic"));
+
+done();
+</script>
+</body>
+</html>

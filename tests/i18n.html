@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>i18n tests</title>
+<style>body{font:15px/1.4 system-ui,sans-serif;margin:16px;background:#fff;color:#141414}h1{font-size:20px}.ok{color:#2e7d32}.bad{color:#B3261E;font-weight:600}code{font-size:13px}li{margin:2px 0}</style>
+</head>
+<body>
+<!-- Not deployed (not in the Pages allow-list). Open http://localhost:8000/tests/i18n.html -->
+<h1 id="sum">Running…</h1>
+<ul id="out"></ul>
+<script type="module">
+import { runner } from "./runner.js";
+const { check, truthy, done } = runner();
+
+import { t, pluralIndex, fmtNum, fmtDay, has } from "../js/i18n.js";
+import pl from "../i18n/pl.js";
+
+check("plural 1", pluralIndex(1), 0);
+check("plural 2", pluralIndex(2), 1);
+check("plural 4", pluralIndex(4), 1);
+check("plural 5", pluralIndex(5), 2);
+check("plural 12 is many", pluralIndex(12), 2);
+check("plural 22 is few", pluralIndex(22), 1);
+check("plural 0", pluralIndex(0), 2);
+check("t plain", t("app_name"), "HomeCafe");
+check("t placeholder", t("noaccess_who", { email: "a@b.pl" }), "Zalogowano jako a@b.pl");
+check("t missing key returns the key", t("no_such_key"), "no_such_key");
+check("has", [has("app_name"), has("no_such_key")], [true, false]);
+check("fmtNum comma", fmtNum(1.5), "1,5");
+check("fmtDay plain date is a local day", fmtDay("2026-12-02"), "2 gru");
+check("fmtDay october", fmtDay("2026-10-31"), "31 paź");
+check("Polish letters survive", t("hero_3"), "kawiarni!");
+
+// Every error code from SETUP-DB.md has a message, and no value is empty.
+for (const code of ["NOT_SIGNED_IN", "NO_PROFILE", "FORBIDDEN", "NOT_FOUND", "BAD_TRANSITION", "READ_ONLY", "BAD_PANTRY_ITEM", "NO_HOUSEHOLD", "23503"])
+  truthy("error message for " + code, has("err_" + code));
+truthy("no empty strings", Object.values(pl).every((v) => (Array.isArray(v) ? v.length > 0 : String(v).length > 0)));
+check("12 short months", pl.months_short.length, 12);
+
+done();
+</script>
+</body>
+</html>

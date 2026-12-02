@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Role routing tests</title>
+<style>body{font:15px/1.4 system-ui,sans-serif;margin:16px;background:#fff;color:#141414}h1{font-size:20px}.ok{color:#2e7d32}.bad{color:#B3261E;font-weight:600}code{font-size:13px}li{margin:2px 0}</style>
+</head>
+<body>
+<!-- Not deployed (not in the Pages allow-list). Open http://localhost:8000/tests/roles.html -->
+<h1 id="sum">Running…</h1>
+<ul id="out"></ul>
+<script type="module">
+import { runner } from "./runner.js";
+const { check, truthy, done } = runner();
+
+import { parseHash } from "../js/shared/router.js";
+import * as barista from "../js/barista/routes.js";
+import * as guest from "../js/guest/routes.js";
+import { has } from "../js/i18n.js";
+
+const names = (r) => r.tabs.map((x) => x.name);
+check("barista tabs (spec order)", names(barista), ["calendar", "recipes", "ranking", "orders"]);
+check("guest tabs (spec order)", names(guest), ["calendar", "library", "ranking", "orders"]);
+check("barista has a view per tab", Object.keys(barista.views).sort(), names(barista).slice().sort());
+check("guest has a view per tab", Object.keys(guest.views).sort(), names(guest).slice().sort());
+check("barista home is a tab", names(barista).includes(barista.home), true);
+check("guest home is a tab", names(guest).includes(guest.home), true);
+check("guest has no recipes screen", "recipes" in guest.views, false);
+check("barista has no library screen", "library" in barista.views, false);
+
+for (const [who, r] of [["barista", barista], ["guest", guest]]) {
+  for (const tab of r.tabs) {
+    truthy(who + "/" + tab.name + " label in dictionary", has(tab.label));
+    truthy(who + "/" + tab.name + " view has mount()", typeof r.views[tab.name].mount === "function");
+  }
+}
+
+// Every screen renders an empty state into a root without throwing, and escapes nothing it should not.
+for (const [who, r] of [["barista", barista], ["guest", guest]]) {
+  for (const tab of r.tabs) {
+    const root = document.createElement("div");
+    let err = null;
+    try { r.views[tab.name].mount(root, []); } catch (e) { err = String(e); }
+    check(who + "/" + tab.name + " mounts", err, null);
+    truthy(who + "/" + tab.name + " has an h1", root.querySelector("h1") && root.querySelector("h1").textContent.length > 0);
+    truthy(who + "/" + tab.name + " reserves a doodle slot", root.querySelector("[data-slot]"));
+  }
+}
+
+// parseHash
+const views = { calendar: {}, recipes: {} };
+check("hash simple", parseHash("#calendar", views), { name: "calendar", params: [] });
+check("hash with params", parseHash("#recipes/42/edit", views), { name: "recipes", params: ["42", "edit"] });
+check("hash slash form", parseHash("#/calendar", views), { name: "calendar", params: [] });
+check("hash empty", parseHash("", views), { name: null, params: [] });
+check("hash unknown", parseHash("#nope", views), { name: null, params: [] });
+check("hash inherited key is unknown", parseHash("#constructor", views), { name: null, params: [] });
+check("hash from other role is unknown", parseHash("#library", barista.views), { name: null, params: [] });
+
+done();
+</script>
+</body>
+</html>
