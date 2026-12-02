@@ -25,7 +25,7 @@ const ROUTES = {
 
 async function enter(role) {
   state.role = role;
-  state.backend = B; // screens reach their data through it (js/barista/data.js)
+  state.backend = B; // screens reach their data through it (js/barista/data.js, js/shared/drinks.js)
   const routes = await ROUTES[role]();
   hideGates();
   paintDemoBanner();
