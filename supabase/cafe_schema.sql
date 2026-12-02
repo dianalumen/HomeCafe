@@ -151,8 +151,9 @@ create table if not exists public.cafe_recipe_items (
   updated_at    timestamptz not null default now(),
   foreign key (household_id, recipe_id)
     references public.cafe_recipes (household_id, id) on delete cascade,
-  foreign key (household_id, ingredient_id)
-    references public.cafe_ingredients (household_id, id) on delete restrict
+  constraint cafe_recipe_items_ingredient_fkey foreign key (household_id, ingredient_id)
+    references public.cafe_ingredients (household_id, id)
+    on delete no action deferrable initially deferred
 );
 
 create index if not exists cafe_recipe_items_recipe_idx
@@ -161,7 +162,10 @@ create index if not exists cafe_recipe_items_ingredient_idx
   on public.cafe_recipe_items (household_id, ingredient_id);
 
 -- The drink of a day. One per date and household. A recipe that is used by a
--- day (or an order) cannot be deleted (on delete restrict).
+-- day (or an order) cannot be deleted: the "in use" foreign keys are
+-- NO ACTION, deferred to commit, so deleting a whole household (cascade over
+-- every cafe_ table, in any order) still works (TEST-1T R-8). The client sees
+-- the 23503 error when its delete request commits.
 create table if not exists public.cafe_days (
   id            uuid primary key default gen_random_uuid(),
   household_id  uuid not null default public.current_household()
@@ -174,8 +178,9 @@ create table if not exists public.cafe_days (
   updated_at    timestamptz not null default now(),
   unique (household_id, date),
   unique (household_id, id),
-  foreign key (household_id, recipe_id)
-    references public.cafe_recipes (household_id, id) on delete restrict
+  constraint cafe_days_recipe_fkey foreign key (household_id, recipe_id)
+    references public.cafe_recipes (household_id, id)
+    on delete no action deferrable initially deferred
 );
 
 -- The guest's rating of a day's drink. One per day and user, editable.
@@ -218,14 +223,56 @@ create table if not exists public.cafe_orders (
   updated_at      timestamptz not null default now(),
   foreign key (household_id, day_id)
     references public.cafe_days (household_id, id) on delete set null (day_id),
-  foreign key (household_id, recipe_id)
-    references public.cafe_recipes (household_id, id) on delete restrict
+  constraint cafe_orders_recipe_fkey foreign key (household_id, recipe_id)
+    references public.cafe_recipes (household_id, id)
+    on delete no action deferrable initially deferred
 );
 
 create index if not exists cafe_orders_household_status_idx
   on public.cafe_orders (household_id, status);
 create index if not exists cafe_orders_guest_idx
   on public.cafe_orders (guest_id);
+-- One open order per guest and day (TEST-1T R-6): no order (and, from step 6,
+-- no push) flood. A second open order for the same day fails with 23505.
+create unique index if not exists cafe_orders_one_open_per_day
+  on public.cafe_orders (guest_id, day_id)
+  where status in ('requested', 'accepted', 'ready');
+
+-- Upgrade of databases created before TEST-1T R-8: the three "in use" foreign
+-- keys used to be ON DELETE RESTRICT (not deferrable) under default names.
+-- Drop any non-deferrable foreign key on those columns and add the named,
+-- deferred one when it is missing. Touches cafe_ tables only.
+do $$
+declare
+  fk record;
+  c  record;
+begin
+  for fk in
+    select * from (values
+      ('cafe_recipe_items', 'cafe_recipe_items_ingredient_fkey', 'ingredient_id', 'cafe_ingredients'),
+      ('cafe_days',         'cafe_days_recipe_fkey',             'recipe_id',     'cafe_recipes'),
+      ('cafe_orders',       'cafe_orders_recipe_fkey',           'recipe_id',     'cafe_recipes')
+    ) as v (tbl, con, col, ref)
+  loop
+    for c in
+      select conname from pg_constraint
+      where conrelid = ('public.' || fk.tbl)::regclass
+        and confrelid = ('public.' || fk.ref)::regclass
+        and contype = 'f'
+        and not condeferrable
+    loop
+      execute format('alter table public.%I drop constraint %I', fk.tbl, c.conname);
+    end loop;
+    if not exists (select 1 from pg_constraint
+                   where conrelid = ('public.' || fk.tbl)::regclass and conname = fk.con) then
+      execute format(
+        'alter table public.%I add constraint %I foreign key (household_id, %I) '
+        'references public.%I (household_id, id) on delete no action deferrable initially deferred',
+        fk.tbl, fk.con, fk.col, fk.ref);
+    end if;
+  end loop;
+end
+$$;
 
 -- Web Push subscriptions, one row per browser. Used from step 6 on; the Edge
 -- Function reads them with the service role.
@@ -296,7 +343,20 @@ returns trigger
 language plpgsql security definer set search_path = public
 as $$
 begin
-  if new.pantry_item_id is not null and not exists (
+  if new.pantry_item_id is null then
+    return new;
+  end if;
+  -- Only the barista of the row's own household may set a link (TEST-1T R-3):
+  -- otherwise BAD_PANTRY_ITEM vs. the RLS error would tell anyone whether a
+  -- pantry id exists, before RLS runs. This function is security definer, so
+  -- current_user is the owner here; the 'role' setting still names the client
+  -- role (anon / authenticated) that PostgREST switched to.
+  if current_setting('role', true) in ('anon', 'authenticated')
+     and (public.cafe_role() is distinct from 'barista'
+          or new.household_id is distinct from public.current_household()) then
+    raise exception 'FORBIDDEN';
+  end if;
+  if not exists (
     select 1 from public.pantry_items p
     where p.id = new.pantry_item_id and p.household_id = new.household_id
   ) then

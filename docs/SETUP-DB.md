@@ -15,7 +15,7 @@ Każdy plik wklejasz **w całości** w nowe zapytanie (*New query*) i klikasz **
 | 4 | przykładowe składniki | `supabase/cafe_seed.sql` | lista 13 składników |
 | 5 | (opcjonalnie) testy Kuchni | `supabase/tests.sql` z repo Kuchni | jak dotąd: wiersz 0 `PASS` |
 
-Kroki 1, 2 i 4 można powtarzać bez szkody (pliki są idempotentne, a testy wszystko po sobie cofają).
+Po każdej zmianie schematu (np. poprawkach z testu 1T) uruchom ponownie krok 1 i krok 2. Kroki 1, 2 i 4 można powtarzać bez szkody (pliki są idempotentne, a testy wszystko po sobie cofają).
 
 ## 0. Czy oba konta są w jednym domu?
 
@@ -86,5 +86,10 @@ Składnik o tej samej nazwie jest pomijany, więc ponowne uruchomienie niczego n
 ## Kody błędów z bazy (dla UI)
 
 `NOT_SIGNED_IN`, `NO_PROFILE`, `FORBIDDEN`, `NOT_FOUND`, `BAD_TRANSITION`, `READ_ONLY`, `BAD_PANTRY_ITEM`,
-`NO_HOUSEHOLD` (tylko przy ręcznym dodawaniu roli). Usunięcie przepisu albo składnika, który jest w użyciu,
-kończy się błędem klucza obcego (`23503`).
+`NO_HOUSEHOLD` (tylko przy ręcznym dodawaniu roli).
+
+- `23503`: usunięcie przepisu albo składnika, który jest w użyciu. Te klucze obce są sprawdzane przy zatwierdzeniu
+  transakcji (R-8), ale w PostgREST każde żądanie to osobna transakcja, więc błąd wraca w odpowiedzi na to samo żądanie.
+- `23505`: gość ma już otwarte zamówienie (`requested`, `accepted` albo `ready`) na ten sam dzień (R-6).
+  UI pokazuje wtedy bieżące zamówienie zamiast tworzyć nowe. Ten sam kod wraca przy drugiej ocenie tego samego dnia
+  i drugim napoju na tę samą datę.

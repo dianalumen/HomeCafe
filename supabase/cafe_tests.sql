@@ -74,6 +74,23 @@ exception when others then
   return 'error ' || sqlstate || ' ' || sqlerrm;
 end $$;
 
+-- Like ct_exec, but also runs the deferred constraint checks (the "in use"
+-- foreign keys are deferred to commit, and this test never commits), then
+-- defers them again. On an error the subtransaction undoes the statement.
+create or replace function pg_temp.ct_exec_now(p_sql text)
+returns text language plpgsql as $$
+declare
+  n bigint;
+begin
+  execute p_sql;
+  get diagnostics n = row_count;
+  execute 'set constraints all immediate';
+  execute 'set constraints all deferred';
+  return 'ok ' || n;
+exception when others then
+  return 'error ' || sqlstate || ' ' || sqlerrm;
+end $$;
+
 -- Run a query as the current role and return its first value as text
 -- ('NULL' for null), or 'error <sqlstate> <message>'.
 create or replace function pg_temp.ct_val(p_sql text)
@@ -94,7 +111,7 @@ returns jsonb language sql as $$
 $$;
 
 -- The helpers are called while impersonating anon / authenticated.
-grant execute on function pg_temp.ct_as(uuid, text), pg_temp.ct_admin(), pg_temp.ct_exec(text),
+grant execute on function pg_temp.ct_as(uuid, text), pg_temp.ct_admin(), pg_temp.ct_exec(text), pg_temp.ct_exec_now(text),
                           pg_temp.ct_val(text), pg_temp.ct_res(boolean, text, text)
   to anon, authenticated;
 
@@ -121,7 +138,7 @@ declare
   r_latte uuid; r_tonic uuid; r_matcha uuid; r_out uuid;
   ri_first uuid;
   d_past uuid; d_today uuid; d_future uuid;
-  o1 uuid; o2 uuid; o3 uuid;
+  o1 uuid; o2 uuid; o3 uuid; o4 uuid;
   s text;
   fn text;
   step text := 'start';
@@ -234,6 +251,21 @@ begin
     log := log || pg_temp.ct_res(s = 'NULL', 'no cafe trigger on any Kitchen (non-cafe_) table', 'triggers: ' || s);
 
     s := pg_temp.ct_val($q$
+      select string_agg(conname, ', ' order by conname) from pg_constraint
+      where conname in ('cafe_recipe_items_ingredient_fkey', 'cafe_days_recipe_fkey', 'cafe_orders_recipe_fkey')
+        and contype = 'f' and condeferrable and condeferred and confdeltype = 'a'$q$);
+    log := log || pg_temp.ct_res(s = 'cafe_days_recipe_fkey, cafe_orders_recipe_fkey, cafe_recipe_items_ingredient_fkey',
+      'the 3 "in use" foreign keys are NO ACTION, deferred (R-8)', s);
+
+    s := pg_temp.ct_val($q$
+      select string_agg(c.conrelid::regclass::text || '.' || c.conname, ', ') from pg_constraint c
+      where c.contype = 'f' and c.conrelid::regclass::text like 'cafe\_%' and c.confdeltype = 'r'$q$);
+    log := log || pg_temp.ct_res(s = 'NULL', 'no cafe_ foreign key is ON DELETE RESTRICT', s);
+
+    s := pg_temp.ct_val($q$select indexdef from pg_indexes where schemaname = 'public' and indexname = 'cafe_orders_one_open_per_day'$q$);
+    log := log || pg_temp.ct_res(s like 'CREATE UNIQUE INDEX%', 'one open order per guest and day is a unique index (R-6)', s);
+
+    s := pg_temp.ct_val($q$
       select (public.cafe_today() = (now() at time zone 'Europe/Warsaw')::date)::text$q$);
     log := log || pg_temp.ct_res(s = 'true', 'cafe_today() is the date in Europe/Warsaw', s);
 
@@ -335,7 +367,7 @@ begin
     log := log || pg_temp.ct_res(s = '35', 'recipe items are updated in place (stable id)', s);
     perform pg_temp.ct_exec(format('update public.cafe_recipe_items set amount = 30 where id = %L', ri_first));
 
-    s := pg_temp.ct_exec(format('delete from public.cafe_ingredients where id = %L', i_milk));
+    s := pg_temp.ct_exec_now(format('delete from public.cafe_ingredients where id = %L', i_milk));
     log := log || pg_temp.ct_res(s like 'error 23503%', 'an ingredient used in a recipe cannot be deleted', s);
 
     -- Days: yesterday, today, tomorrow (Warsaw).
@@ -345,7 +377,7 @@ begin
     log := log || pg_temp.ct_res(d_future is not null and d_today is not null and d_past is not null, 'B plans yesterday, today and tomorrow', null);
     s := pg_temp.ct_exec(format($q$insert into public.cafe_days (date, recipe_id) values (public.cafe_today(), %L)$q$, r_matcha));
     log := log || pg_temp.ct_res(s like 'error 23505%', 'one drink per day', s);
-    s := pg_temp.ct_exec(format('delete from public.cafe_recipes where id = %L', r_latte));
+    s := pg_temp.ct_exec_now(format('delete from public.cafe_recipes where id = %L', r_latte));
     log := log || pg_temp.ct_res(s like 'error 23503%', 'a recipe used by a day cannot be deleted', s);
 
     -- -----------------------------------------------------------------------
@@ -399,6 +431,14 @@ begin
     end loop;
     s := pg_temp.ct_exec($q$insert into public.cafe_ingredients (name, category) values ('Gościnny', 'base')$q$);
     log := log || pg_temp.ct_res(s like 'error 42501%', 'G cannot add an ingredient', s);
+    s := pg_temp.ct_exec(format($q$insert into public.cafe_ingredients (household_id, name, category, pantry_item_id)
+                                   values (%L, 'Wyrocznia', 'base', %L)$q$, h, gen_random_uuid()));
+    log := log || pg_temp.ct_res(s like '%FORBIDDEN%' or s like 'error 42501%',
+      'G probing a random pantry id gets FORBIDDEN, not BAD_PANTRY_ITEM (R-3)', s);
+    s := pg_temp.ct_exec(format($q$insert into public.cafe_ingredients (household_id, name, category, pantry_item_id)
+                                   values (%L, 'Wyrocznia', 'base', %L)$q$, h, p_milk));
+    log := log || pg_temp.ct_res(s like '%FORBIDDEN%' or s like 'error 42501%',
+      'G probing an existing pantry id gets the same answer (R-3)', s);
     s := pg_temp.ct_exec($q$insert into public.cafe_recipes (name) values ('Gościnny')$q$);
     log := log || pg_temp.ct_res(s like 'error 42501%', 'G cannot add a recipe', s);
     s := pg_temp.ct_val('select count(*) from public.cafe_recipe_kcal');
@@ -480,6 +520,8 @@ begin
     log := log || pg_temp.ct_res(o1 is not null, 'G orders today''s drink (requested)', null);
     o2 := pg_temp.ct_val(format($q$insert into public.cafe_orders (day_id, recipe_id) values (%L, %L) returning id$q$, d_past, r_matcha))::uuid;
     log := log || pg_temp.ct_res(o2 is not null, 'G orders yesterday''s drink', null);
+    s := pg_temp.ct_exec(format('insert into public.cafe_orders (day_id) values (%L)', d_today));
+    log := log || pg_temp.ct_res(s like 'error 23505%', 'a second open order for the same day is refused (R-6)', s);
     s := pg_temp.ct_exec(format('insert into public.cafe_orders (day_id) values (%L)', d_future));
     log := log || pg_temp.ct_res(s like '%NOT_FOUND%', 'G cannot order tomorrow''s drink', s);
     s := pg_temp.ct_exec(format('insert into public.cafe_orders (recipe_id) values (%L)', r_latte));
@@ -536,6 +578,8 @@ begin
     log := log || pg_temp.ct_res(s like '%READ_ONLY%', 'G cannot write barista_message', s);
     s := pg_temp.ct_exec(format($q$update public.cafe_orders set status = 'picked_up' where id = %L$q$, o1));
     log := log || pg_temp.ct_res(s = 'ok 1', 'G picks up: ready -> picked_up', s);
+    o4 := pg_temp.ct_val(format('insert into public.cafe_orders (day_id) values (%L) returning id', d_today))::uuid;
+    log := log || pg_temp.ct_res(o4 is not null, 'after pickup, G can order the same day again', null);
     s := pg_temp.ct_exec(format($q$update public.cafe_orders set status = 'requested' where id = %L$q$, o2));
     log := log || pg_temp.ct_res(s like '%BAD_TRANSITION%', 'a declined order stays declined', s);
     s := pg_temp.ct_val(format('select status || '' '' || barista_message from public.cafe_orders where id = %L', o2));
@@ -596,6 +640,14 @@ begin
     log := log || pg_temp.ct_res(s like '%FORBIDDEN%', 'M gets FORBIDDEN from cafe_recipe_availability()', s);
     s := pg_temp.ct_exec($q$insert into public.cafe_ingredients (name, category) values ('Intruz', 'base')$q$);
     log := log || pg_temp.ct_res(s like 'error 42501%', 'M cannot add an ingredient', s);
+    s := pg_temp.ct_exec(format($q$insert into public.cafe_ingredients (household_id, name, category, pantry_item_id)
+                                   values (%L, 'Wyrocznia', 'base', %L)$q$, h, gen_random_uuid()));
+    log := log || pg_temp.ct_res(s like '%FORBIDDEN%' or s like 'error 42501%',
+      'M probing a random pantry id gets FORBIDDEN, not BAD_PANTRY_ITEM (R-3)', s);
+    s := pg_temp.ct_exec(format($q$insert into public.cafe_ingredients (household_id, name, category, pantry_item_id)
+                                   values (%L, 'Wyrocznia', 'base', %L)$q$, h, p_milk));
+    log := log || pg_temp.ct_res(s like '%FORBIDDEN%' or s like 'error 42501%',
+      'M probing an existing pantry id gets the same answer (R-3)', s);
     s := pg_temp.ct_exec(format('insert into public.cafe_ratings (day_id, cups) values (%L, 5)', d_today));
     log := log || pg_temp.ct_res(s like 'error 42501%', 'M cannot rate', s);
     s := pg_temp.ct_exec(format('insert into public.cafe_orders (day_id) values (%L)', d_today));
@@ -625,10 +677,10 @@ begin
     log := log || pg_temp.ct_res(s = '0', 'O sees no kcal of H''s recipes', s);
     s := pg_temp.ct_exec(format($q$insert into public.cafe_ingredients (household_id, name, category) values (%L, 'Podrzutek', 'base')$q$, h));
     log := log || pg_temp.ct_res(s like 'error 42501%', 'O cannot write into H', s);
-    s := pg_temp.ct_exec(format($q$insert into public.cafe_days (date, recipe_id) values (public.cafe_today(), %L)$q$, r_latte));
+    s := pg_temp.ct_exec_now(format($q$insert into public.cafe_days (date, recipe_id) values (public.cafe_today(), %L)$q$, r_latte));
     log := log || pg_temp.ct_res(s like 'error 23503%', 'O cannot use H''s recipe for their own day', s);
     r_out := pg_temp.ct_val($q$insert into public.cafe_recipes (name) values ('Obca kawa') returning id$q$)::uuid;
-    s := pg_temp.ct_exec(format('insert into public.cafe_recipe_items (recipe_id, ingredient_id, amount) values (%L, %L, 10)', r_out, i_milk));
+    s := pg_temp.ct_exec_now(format('insert into public.cafe_recipe_items (recipe_id, ingredient_id, amount) values (%L, %L, 10)', r_out, i_milk));
     log := log || pg_temp.ct_res(s like 'error 23503%', 'O cannot use H''s ingredient in their recipe', s);
 
     -- -----------------------------------------------------------------------
@@ -656,6 +708,25 @@ begin
     log := log || pg_temp.ct_res(s like '%NO_PROFILE%', 'L (no household) gets NO_PROFILE', s);
     s := pg_temp.ct_val('select count(*) from public.cafe_profiles');
     log := log || pg_temp.ct_res(s = '0', 'L reads no profiles', s);
+
+    -- -----------------------------------------------------------------------
+    -- -----------------------------------------------------------------------
+    step := '11 deleting a whole household (R-8)';
+    perform pg_temp.ct_admin();
+    s := pg_temp.ct_exec_now(format('delete from public.households where id = %L', h));
+    log := log || pg_temp.ct_res(s = 'ok 1', 'household H with all its HomeCafe data can be deleted (cascade, deferred checks pass)', s);
+    s := pg_temp.ct_val(format($q$
+      select string_agg(t, ', ') from (
+        select 'cafe_profiles' t, count(*) n from public.cafe_profiles where household_id = %1$L
+        union all select 'cafe_ingredients', count(*) from public.cafe_ingredients where household_id = %1$L
+        union all select 'cafe_recipes', count(*) from public.cafe_recipes where household_id = %1$L
+        union all select 'cafe_recipe_items', count(*) from public.cafe_recipe_items where household_id = %1$L
+        union all select 'cafe_days', count(*) from public.cafe_days where household_id = %1$L
+        union all select 'cafe_ratings', count(*) from public.cafe_ratings where household_id = %1$L
+        union all select 'cafe_orders', count(*) from public.cafe_orders where household_id = %1$L
+        union all select 'cafe_push_subscriptions', count(*) from public.cafe_push_subscriptions where household_id = %1$L
+      ) x where n > 0$q$, h));
+    log := log || pg_temp.ct_res(s = 'NULL', 'no cafe_ rows of H are left', 'tables with rows: ' || s);
 
     -- -----------------------------------------------------------------------
     step := 'done';
