@@ -22,7 +22,7 @@ import { has } from "../js/i18n.js";
 const names = (r) => r.tabs.map((x) => x.name);
 check("barista tabs (spec order)", names(barista), ["calendar", "recipes", "ranking", "orders"]);
 check("guest tabs (spec order)", names(guest), ["calendar", "library", "ranking", "orders"]);
-check("barista has a view per tab", Object.keys(barista.views).sort(), names(barista).slice().sort());
+truthy("barista has a view per tab", names(barista).every((n) => n in barista.views)); // detail screens (day, recipe, ...) come on top
 check("guest has a view per tab", Object.keys(guest.views).sort(), names(guest).slice().sort());
 check("barista home is a tab", names(barista).includes(barista.home), true);
 check("guest home is a tab", names(guest).includes(guest.home), true);
