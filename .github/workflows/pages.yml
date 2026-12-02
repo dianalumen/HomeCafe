@@ -35,7 +35,7 @@ jobs:
           mkdir _site
           # Explicit allow-list: only these paths are published (never supabase/, docs, tools/, tests/).
           # js/ and i18n/ are copied whole, so new screens need no change here.
-          for path in index.html app.js styles.css sw.js manifest.webmanifest icons i18n js; do
+          for path in index.html demo.html app.js styles.css sw.js manifest.webmanifest icons i18n js; do
             if [ ! -e "$path" ]; then
               echo "::error::$path is missing."
               exit 1

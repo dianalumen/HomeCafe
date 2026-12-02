@@ -1,0 +1,172 @@
+<!doctype html>
+<html lang="pl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>HomeCafe · rysunki</title>
+  <meta name="color-scheme" content="light">
+  <meta name="theme-color" content="#2B3FB0">
+  <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Caveat:wght@500;700&family=Inter+Tight:wght@400;500;600;700;800&display=swap" media="print" onload="this.media='all'">
+  <link rel="stylesheet" href="styles.css">
+  <style>
+    /* Demo page only: the drawing kit (step 3) on cream and on cobalt. */
+    .dd section { margin-top: 34px; }
+    .dd h2 { margin: 0 0 12px; font-size: 22px; font-weight: 800; letter-spacing: -.02em; }
+    .dd .cobalt { position: relative; overflow: hidden; background: var(--cobalt); color: var(--on-cobalt); border-radius: 28px; padding: 22px 20px; }
+    .dd .cobalt > :not(.snow-box) { position: relative; z-index: 1; }
+    .dd .snow-box { position: absolute; inset: 0; pointer-events: none; color: var(--on-cobalt); }
+    .dd .hero { padding: 6px 0 0; }
+    .dd .hero .h2 { font-size: 54px; }
+    .dd .hero .h3 { font-size: 62px; }
+    .dd .hero-art { width: 150px; margin: -10px -4px 0 auto; }
+    .dd .glasses { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+    .dd .drink { display: flex; flex-direction: column; align-items: center; text-align: center; }
+    .dd .drink .g { width: 100%; max-width: 150px; }
+    .dd .drink .name { font-family: var(--hand); font-weight: 700; font-size: 22px; line-height: 1; margin-top: 4px; }
+    .dd .drink .meta { font-size: 13px; color: var(--muted); }
+    .dd .cobalt .drink .meta { color: var(--on-cobalt-muted); }
+    .dd .row { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+    .dd .btn.small { min-height: 44px; font-size: 15px; padding: 0 18px; }
+    .dd .note { margin: 10px 0 0; color: var(--muted); font-size: 14px; }
+    .dd .doodles { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+    .dd .doodles > div { aspect-ratio: 1; }
+    .dd .stages { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; position: relative; }
+    .dd .stage { display: flex; flex-direction: column; align-items: center; gap: 2px; font-size: 13px; font-weight: 600; color: var(--muted); }
+    .dd .stage .art { width: 100%; aspect-ratio: 1; opacity: .45; }
+    .dd .stage.done .art, .dd .stage.now .art { opacity: 1; color: var(--ink); }
+    .dd .stage.now { color: var(--ink); }
+    .dd .stage.now .art { color: var(--cobalt); }
+    .dd .two { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; align-items: center; }
+    .dd .wide-glass { max-width: 220px; margin: 0 auto; }
+  </style>
+</head>
+<body class="dd">
+  <main class="app" style="padding-bottom: calc(var(--safe-b) + 40px)">
+    <header class="screen-head">
+      <div class="titles">
+        <div class="kicker" data-t="dd_kicker"></div>
+        <h1 class="ttl" data-t="dd_title"></h1>
+        <div class="accent hand" aria-hidden="true" data-t="dd_accent"></div>
+      </div>
+    </header>
+    <p class="note" id="reduced" hidden data-t="dd_reduced"></p>
+
+    <section class="cobalt on-cobalt" aria-labelledby="h-snow">
+      <div class="snow-box" id="snow" aria-hidden="true"></div>
+      <h2 id="h-snow" class="sr" data-t="dd_snow"></h2>
+      <div class="hero" aria-hidden="true">
+        <span class="h1">Witaj w</span><span class="h2">naszej</span><span class="h3 hand">kawiarni!</span>
+      </div>
+      <div class="hero-art" id="hero-art"></div>
+    </section>
+
+    <section aria-labelledby="h-glasses">
+      <div class="row">
+        <h2 id="h-glasses" data-t="dd_glasses"></h2>
+        <button type="button" class="btn small" id="replay" data-t="dd_replay"></button>
+      </div>
+      <div class="glasses" id="glasses"></div>
+    </section>
+
+    <section class="cobalt on-cobalt" aria-label="Na kobalcie">
+      <div class="two">
+        <div class="drink"><div class="g wide-glass" id="glass-cobalt"></div></div>
+        <div class="drink"><div class="g wide-glass" id="glass-empty"></div><div class="meta">layers: []</div></div>
+      </div>
+    </section>
+
+    <section aria-labelledby="h-cups">
+      <h2 id="h-cups" data-t="dd_cups"></h2>
+      <div id="cups"></div>
+      <p class="note" id="cups-out" aria-live="polite"></p>
+      <h2 style="margin-top:22px;font-size:17px" data-t="dd_cups_avg"></h2>
+      <div id="cups-avg"></div>
+    </section>
+
+    <section aria-labelledby="h-stages">
+      <h2 id="h-stages" data-t="dd_stages"></h2>
+      <div class="stages" id="stages"></div>
+    </section>
+
+    <section aria-labelledby="h-doodles">
+      <h2 id="h-doodles" data-t="dd_doodles"></h2>
+      <div class="doodles" id="doodles"></div>
+    </section>
+
+    <section class="cobalt on-cobalt">
+      <div class="doodles" id="doodles-cobalt"></div>
+    </section>
+
+    <p style="text-align:center;margin-top:28px"><a class="link" href="./?demo" data-t="dd_back"></a></p>
+  </main>
+
+  <script type="module">
+    import { t } from "./js/i18n.js";
+    import { renderGlass, renderCups, renderDoodle, startSnow, reducedMotion, ORDER_STAGES } from "./js/shared/drawing/index.js";
+
+    // ?motion=reduce: the still version (what prefers-reduced-motion shows)
+    if (new URLSearchParams(location.search).get("motion") === "reduce") document.documentElement.dataset.motion = "reduce";
+    document.querySelectorAll("[data-t]").forEach((el) => { el.textContent = t(el.dataset.t); });
+    document.getElementById("reduced").hidden = !reducedMotion();
+
+    // Shapes as cafe_guest_drinks() returns them: layers bottom first, share 0..1.
+    const DRINKS = [
+      { day_id: "d1", name: "Piernikowe latte", is_cold: false, layers: [
+        { color_hex: "#3B2416", share: 0.2 }, { color_hex: "#9A5A2A", share: 0.1 },
+        { color_hex: "#EFE4D2", share: 0.55 }, { color_hex: "#FBF6EC", share: 0.15 }] },
+      { day_id: "d2", name: "Espresso tonic", is_cold: true, layers: [
+        { color_hex: "#D9792B", share: 0.08 }, { color_hex: "#D5E4E6", share: 0.62 }, { color_hex: "#4A2A17", share: 0.3 }] },
+      { day_id: "d3", name: "Matcha latte", is_cold: false, layers: [
+        { color_hex: "#EFE4D2", share: 0.68 }, { color_hex: "#6E9B3A", share: 0.32 }] }
+    ];
+
+    const box = document.getElementById("glasses");
+    const glasses = DRINKS.map((d) => {
+      const card = document.createElement("div");
+      card.className = "drink";
+      card.innerHTML = '<div class="g"></div><div class="name"></div><div class="meta"></div>';
+      card.querySelector(".name").textContent = d.name;
+      card.querySelector(".meta").textContent = d.layers.length + " warstwy" + (d.is_cold ? ", lód" : "");
+      box.appendChild(card);
+      return renderGlass(card.querySelector(".g"), { layers: d.layers, is_cold: d.is_cold, seed: d.day_id, label: d.name, animate: true });
+    });
+    const cobaltGlass = renderGlass(document.getElementById("glass-cobalt"), { ...DRINKS[1], seed: "c1", label: DRINKS[1].name, animate: true });
+    const emptyGlass = renderGlass(document.getElementById("glass-empty"), { layers: [], is_cold: false, seed: "e", animate: true });
+    document.getElementById("replay").addEventListener("click", () => {
+      glasses.forEach((g) => g.play()); cobaltGlass.play(); emptyGlass.play();
+      doodles.forEach((d) => d.play());
+    });
+
+    const out = document.getElementById("cups-out");
+    renderCups(document.getElementById("cups"), { value: 0, onChange: (v) => { out.textContent = t("dd_chosen", { n: t("cups_n", { n: v }) }); } });
+    renderCups(document.getElementById("cups-avg"), { value: 3.6, readonly: true, size: 36 });
+
+    const stages = document.getElementById("stages");
+    const now = 2;
+    ORDER_STAGES.forEach((name, i) => {
+      const s = document.createElement("div");
+      s.className = "stage" + (i < now ? " done" : i === now ? " now" : "");
+      s.innerHTML = '<div class="art"></div><span></span>';
+      s.querySelector("span").textContent = t("dd_stage_" + name);
+      stages.appendChild(s);
+      renderDoodle(s.querySelector(".art"), name, { animate: i === now });
+    });
+
+    const doodles = [];
+    renderDoodle(document.getElementById("hero-art"), "cup-splash", { animate: true, duration: 1400 });
+    for (const [id, names] of [["doodles", ["cup-splash", "beans", "matcha"]], ["doodles-cobalt", ["beans", "matcha", "ready"]]]) {
+      const grid = document.getElementById(id);
+      for (const name of names) {
+        const cell = document.createElement("div");
+        grid.appendChild(cell);
+        doodles.push(renderDoodle(cell, name, { animate: true, duration: 1200 }));
+      }
+    }
+
+    startSnow(document.getElementById("snow"), { density: 1.6 });
+  </script>
+</body>
+</html>

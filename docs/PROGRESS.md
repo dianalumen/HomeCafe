@@ -85,6 +85,31 @@ Pliki: `index.html`, `app.js`, `styles.css`, `sw.js`, `manifest.webmanifest`, `c
 - Testy (Kuchnia-style, strony HTML, bez runnera): `python3 -m http.server 8000`, potem `/tests/roles.html`, `i18n.html`, `store.html`, `sw.html`, `manifest.html`, `fonts.html` (fonts potrzebuje internetu). Wszystkie przechodzą: 55 + 26 + 10 + 8 + 18 + 8.
 - Lokalny serwer podglądu z `launch.json` nie startuje w tej sesji (brak dostępu do `~/Documents`), serwer uruchamiany z powłoki działa.
 
+## Krok 3 zrobiony w repo (2.12.2026): rysunki i animacje
+
+Gałąź `claude/step-3-drawing-1d12c3` (od `claude/step-2-shell-eb9807`), PR do `claude/step-2-shell-eb9807`.
+Sprawdzone w przeglądarce przy 375 px, z animacją i bez (`demo.html?motion=reduce`). Testy: `tests/drawing.html` (86 sprawdzeń, wszystkie przechodzą); testy z kroku 2 nadal przechodzą.
+**Nie sprawdzono** na prawdziwym iPhonie (Safari) ani z systemowym `prefers-reduced-motion` (panel przeglądarki go nie emuluje, więc ten sam tryb wymusza `?motion=reduce` przez `html[data-motion="reduce"]`).
+
+Pliki: `js/shared/drawing/` (`index.js`, `glass.js`, `cups.js`, `doodles.js`, `snow.js`, `geometry.js`, `pen.js`), `demo.html` (link „Rysunki” w banerze `?demo`; dopisany do allow-listy w workflow), `tests/drawing.html`, sekcja „step 3” na końcu `styles.css` i `i18n/pl.js`.
+
+**API dla kroków 4 i 5** (`import { … } from "../shared/drawing/index.js"`):
+
+- `renderGlass(el, { layers, is_cold, animate, seed, label })` → `{ svg, play(), stop(), bands }`. `layers` = `[{color_hex, share}]` prosto z `cafe_guest_drinks()` (od dołu). `seed` (np. `day_id`) daje stały rysunek; `label` (nazwa napoju) robi z SVG `role="img"`, bez niego `aria-hidden`. Animacja: kontur 700 ms, potem każda warstwa 750 ms od dołu, na końcu lód. `glassSVG(opts)` zwraca sam string, `glassDuration(n, is_cold)` łączny czas w ms.
+- `renderCups(el, { value, onChange, label, size })` → `{ value, set(v) }`: radiogroup z natywnymi radio (strzałki, Tab, czytnik), cele 48 px, `onChange(1..5)`. `renderCups(el, { value: 3.6, readonly: true })` to jeden obrazek ze średnią (ranking), z częściowo wypełnionym kubkiem.
+- `doodle(name, { seed, label })` → string SVG; `renderDoodle(el, name, { animate, duration })` → `{ play() }`. Nazwy: `cup-splash`, `beans`, `matcha`, `grind`, `brew`, `pour`, `ready`. `ORDER_STAGES` = `["grind", "brew", "pour", "ready"]` (pasek zamówienia; etykiety `dd_stage_*` w `pl.js`). `fillSlots(root)` wypełnia puste `[data-slot]` ze szkieletu.
+- `startSnow(layer, { density })` → `{ stop(), running }`. Dla `#fx-snow` ze szkieletu: `startSnow(document.getElementById("fx-snow"))` raz w `app.js` (warstwa jest widoczna tylko przy `body.gate`). Pauza przy ukrytej karcie, przebudowa tylko przy zmianie szerokości.
+- `reducedMotion()`: `prefers-reduced-motion` albo `html[data-motion="reduce"]`. Wtedy nie ma śniegu ani rysowania, od razu stan końcowy.
+- Kolor kreski to `currentColor` (granat na kremie, krem na kobalcie). Kontenery na kobalcie dostają klasę `.on-cobalt` (albo leżą w `body.gate`): ustawia `--paper` na kobalt, żeby ziarno kredki i lód miały kolor tła.
+
+**Decyzje i uwagi w tym kroku:**
+
+- Bez rough.js i bez filtrów SVG na kreskach. Chrome nie odświeża wyniku `filter` na grupie, w której animuje się `stroke-dashoffset` (zostawały same kropki). Odręczność daje geometria: falująca linia, drugi, cieńszy przebieg pióra, otwarte końce. Ziarno kredki to osobna, nieruchoma warstwa w kolorze papieru z szumem `feTurbulence` nad kreskowaniem.
+- Globalna reguła `svg path { stroke-width:1.8; … }` ze szkieletu nadpisuje atrybuty SVG, więc rysunki przenoszą kolor i grubość do `style=""` (`styled()` w `pen.js`).
+- Warstwy: `share` normalizowane do sumy 1 (RPC zaokrągla do 3 miejsc), wpisy bez dodatniego `share` odrzucane, zły `color_hex` dostaje brąz `#8a6a4f`. Każda warstwa ma co najmniej 7% wysokości (przy wielu warstwach mniej, żeby się zmieściły). Napój zawsze sięga do tej samej wysokości.
+- Bardzo jasne składniki (mleko, tonik, pianka; luminancja > 0,72) kreskuje ciepły beż zamiast prawie białego, inaczej znikałyby na kremie.
+- Moduły rysunków ładują się z ekranów ról, więc nie ma ich w `SHELL` w `sw.js` ani w `modulepreload` (tak jak ekrany ról). Gdy szkielet zacznie ich używać od startu (np. śnieg na bramce), dopisać je tam i podbić `CACHE`.
+
 ## Akcje po Twojej stronie (⏸)
 
 - **Włączyć GitHub Pages:** repo HomeCafe → Settings → Pages → Source: **GitHub Actions**. Bez tego workflow się nie wdroży (API zwraca 404, Pages jeszcze nie ma). Sekrety `SUPABASE_URL` i `SUPABASE_KEY` już są. `SUPABASE_ANON_KEY` jest zbędny (nic go nie używa) i można go usunąć.
@@ -103,7 +128,7 @@ Pliki: `index.html`, `app.js`, `styles.css`, `sw.js`, `manifest.webmanifest`, `c
 1. Ty: kroki z `docs/SETUP-DB.md` (schemat → testy → role → seed). Jeśli testy dadzą `FAIL`, wiersze `FAIL` wracają do sesji budującej (Opus) do poprawki.
 2. Krok 1T (Sonnet 5.5 · high): niezależny test bazy według `PLAN.md`, z diffem schematu Kuchni przed i po.
 3. Krok 2: szkielet PWA (zrobiony, patrz wyżej).
-4. Krok 3 (rysunki i animacje, Opus) i potem kroki 4 i 5 równolegle.
+4. Krok 3: rysunki i animacje (zrobiony, patrz wyżej). Następnie kroki 4 i 5 równolegle; śnieg na bramce i `fillSlots()` wpinają one albo osobny mały PR.
 
 ## Lista błędów z testów
 

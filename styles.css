@@ -196,3 +196,23 @@ body.gate .fx-snow { display: block; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }
+
+/* ------------------------------------------------------------------ step 3: drawing kit */
+/* Line color is currentColor: navy on cream, cream on cobalt. Layer colors come from the data. */
+.glass, .doodle { display: block; width: 100%; height: auto; overflow: visible; }
+.glass { --glass-ice: var(--cream); }
+.on-cobalt .glass { --glass-ice: var(--cobalt); }
+.sr { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; opacity: 0; }
+.cups-row { display: flex; gap: 2px; }
+.cups .cup { position: relative; display: grid; place-items: center; width: max(44px, var(--cup, 48px)); height: max(44px, var(--cup, 48px)); border-radius: 14px; cursor: pointer; color: var(--ink); transition: transform .15s; }
+.cups .cup:active { transform: scale(.92); }
+.cups .cup:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: 1px; }
+.cups .cup-art, .cups .cup > svg { display: block; width: 100%; height: 100%; }
+.cups .cup-ico { width: 100%; height: 100%; overflow: visible; }
+.on-cobalt .cups .cup { color: var(--on-cobalt); }
+.fx-snow { color: var(--on-cobalt); overflow: hidden; }
+.fx-snow .flake svg, .flake svg { display: block; width: 100%; height: 100%; }
+.demo a.exit { display: inline-flex; align-items: center; }
+:root { --paper: var(--cream); }
+.on-cobalt, body.gate { --paper: var(--cobalt); }
+html[data-motion="reduce"] *, html[data-motion="reduce"] *::before, html[data-motion="reduce"] *::after { animation: none !important; transition: none !important; }
