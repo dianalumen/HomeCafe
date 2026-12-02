@@ -5,7 +5,7 @@ import { esc, toast } from "../ui.js";
 import { go } from "../shared/router.js";
 import { renderGlass, cupSVG } from "../shared/drawing/index.js";
 import { getData, baristaError } from "./data.js";
-import { isIso, dayName, dayPhase, kcalOf, layersOf } from "./logic.js";
+import { isIso, dayName, dayPhase, kcalOf, layersOf, ratingParts } from "./logic.js";
 import { frame, detailHead, emptyBlock, loadingBlock, errorBlock, paintSlots, metaLine, kcalText, unitText, categoryLabel, busy } from "./kit.js";
 
 const longDay = (iso) => {
@@ -20,9 +20,13 @@ function cupsRow(n) {
 
 // The rating block: the guest's cups and comment, or why there is none yet.
 export function ratingHTML(rating, phase, date) {
-  if (rating) {
+  const p = ratingParts(rating);
+  if (rating && (p.layered != null || p.mixed != null)) {
+    const line = (label, n) => '<div class="rating-line"><span class="rl">' + esc(label) + "</span>" +
+      (n != null ? '<div class="rating-row">' + cupsRow(n) + '<span class="num">' + esc(t("barista.rating_of", { n })) + "</span></div>"
+        : '<span class="muted">' + esc(t("barista.not_rated")) + "</span>") + "</div>";
     return '<section class="card rating"><h2 class="h">' + esc(t("barista.guest_rating")) + "</h2>" +
-      '<div class="rating-row">' + cupsRow(rating.cups) + '<span class="num">' + esc(t("barista.rating_of", { n: rating.cups })) + "</span></div>" +
+      line(t("barista.layered"), p.layered) + line(t("barista.mixed"), p.mixed) +
       (rating.comment ? '<blockquote class="quote hand">' + esc(rating.comment) + "</blockquote>" : '<p class="muted">' + esc(t("barista.no_comment")) + "</p>") +
       "</section>";
   }

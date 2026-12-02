@@ -61,7 +61,7 @@ export function demoSeed(today = todayWarsaw()) {
   for (let n = 1; n <= Math.min(last, 6); n++) {
     const id = "d" + n;
     days.push({ id, date: isoDate(year, 12, n), recipe_id: order[(n - 1) % order.length], name_override: n === 2 ? "Poranna zieleń" : null });
-    if (n !== 4) ratings.push({ id: "g" + n, day_id: id, cups: [4, 5, 3, 5, 4, 5][n - 1], comment: comments[n - 1] });
+    if (n !== 4) ratings.push({ id: "g" + n, day_id: id, cups_layered: [4, 5, 3, 5, 4, 5][n - 1], cups_mixed: [5, 4, 3, 5, null, 4][n - 1], comment: comments[n - 1] });
   }
   return { ingredients, pantry, recipes, items, days, ratings, today };
 }
