@@ -1,0 +1,184 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Drawing kit tests</title>
+<link rel="stylesheet" href="../styles.css">
+<style>body{font:15px/1.4 system-ui,sans-serif;margin:16px;background:#fff;color:#141414}h1{font-size:20px}.ok{color:#2e7d32}.bad{color:#B3261E;font-weight:600}code{font-size:13px}li{margin:2px 0}#scratch{position:absolute;left:-9999px;width:200px}</style>
+</head>
+<body>
+<!-- Not deployed (not in the Pages allow-list). Open http://localhost:8000/tests/drawing.html -->
+<h1 id="sum">Running…</h1>
+<ul id="out"></ul>
+<div id="scratch"></div>
+<script type="module">
+import { runner } from "./runner.js";
+const { check, truthy, done } = runner();
+
+import { GLASS, MIN_BAND, layerBands, normalizeLayers, normHex, FALLBACK_HEX, halfWidthAt, innerLeft, innerRight,
+  luminance, mixHex, crayonColor, iceCubes } from "../js/shared/drawing/geometry.js";
+import { rng, hashSeed, scribble, styled, reducedMotion } from "../js/shared/drawing/pen.js";
+import { glassSVG, renderGlass, glassDuration, TIMING } from "../js/shared/drawing/glass.js";
+import { renderCups } from "../js/shared/drawing/cups.js";
+import { doodle, DOODLES, ORDER_STAGES, fillSlots } from "../js/shared/drawing/doodles.js";
+import { flakeCount, startSnow } from "../js/shared/drawing/snow.js";
+import * as kit from "../js/shared/drawing/index.js";
+
+const near = (a, b, eps = 1e-6) => Math.abs(a - b) < eps;
+const H = GLASS.floorY - GLASS.fillTop;
+const sum = (xs) => xs.reduce((s, x) => s + x, 0);
+
+// ---- normalizeLayers / layerBands: shares → heights
+const two = layerBands([{ color_hex: "#000000", share: 0.25 }, { color_hex: "#ffffff", share: 0.75 }]);
+check("two layers → two bands", two.length, 2);
+check("bottom band starts at the floor", two[0].yb, GLASS.floorY);
+check("top band ends at fillTop", two[1].yt, GLASS.fillTop);
+check("bands touch (no gap)", two[0].yt, two[1].yb);
+truthy("bigger share → taller band", (two[1].yb - two[1].yt) > (two[0].yb - two[0].yt));
+check("fracs sum to 1", near(sum(two.map((b) => b.frac)), 1), true);
+check("frac = min + share·(1 − n·min)", near(two[0].frac, MIN_BAND + 0.25 * (1 - 2 * MIN_BAND)), true);
+check("band height = frac × drink height", near(two[0].yb - two[0].yt, two[0].frac * H), true);
+check("bottom first (order kept)", two.map((b) => b.color), ["#000000", "#ffffff"]);
+
+// RPC shares are rounded to 3 decimals: 0.333 × 3 = 0.999
+const thirds = layerBands([{ color_hex: "#111111", share: 0.333 }, { color_hex: "#222222", share: 0.333 }, { color_hex: "#333333", share: 0.333 }]);
+check("rounded shares are normalized", near(sum(thirds.map((b) => b.share)), 1), true);
+check("equal shares → equal heights", near(thirds[0].yb - thirds[0].yt, thirds[1].yb - thirds[1].yt), true);
+check("full drink height even if shares sum to 0.999", near(thirds[0].yb - thirds[2].yt, H), true);
+
+// Unnormalized input (amounts instead of fractions) gives the same picture
+const raw = layerBands([{ color_hex: "#000000", share: 30 }, { color_hex: "#ffffff", share: 90 }]);
+check("shares in any unit → same bands", raw.map((b) => b.frac.toFixed(6)), two.map((b) => b.frac.toFixed(6)));
+
+// Limits: a tiny layer still gets MIN_BAND; many layers shrink the minimum so they fit
+const tiny = layerBands([{ color_hex: "#000000", share: 0.01 }, { color_hex: "#ffffff", share: 0.99 }]);
+truthy("tiny share gets at least MIN_BAND", tiny[0].frac >= MIN_BAND - 1e-9);
+check("tiny: still sums to 1", near(sum(tiny.map((b) => b.frac)), 1), true);
+const many = layerBands(Array.from({ length: 20 }, (_, i) => ({ color_hex: "#000000", share: i === 0 ? 0.81 : 0.01 })));
+check("20 layers fit in the glass", near(many[0].yb - many[19].yt, H), true);
+truthy("20 layers: every band has height > 0", many.every((b) => b.yb - b.yt > 0));
+check("20 layers: min shrinks to 1/n at most", near(many[1].frac, Math.min(MIN_BAND, 1 / 20) + 0.01 * (1 - 20 * Math.min(MIN_BAND, 1 / 20))), true);
+const one = layerBands([{ color_hex: "#abcdef", share: 0.4 }]);
+check("one layer fills the whole drink", [one.length, one[0].yb, one[0].yt, one[0].frac], [1, GLASS.floorY, GLASS.fillTop, 1]);
+
+// Empty and broken input
+check("empty layers → []", layerBands([]), []);
+check("null → []", layerBands(null), []);
+check("not an array → []", layerBands({ color_hex: "#000" }), []);
+check("all zero shares → []", layerBands([{ color_hex: "#000000", share: 0 }, { color_hex: "#ffffff", share: 0 }]), []);
+check("negative / NaN / missing shares dropped", normalizeLayers([{ color_hex: "#000000", share: -1 }, { color_hex: "#ffffff", share: "x" }, { color_hex: "#123456" }, { color_hex: "#00ff00", share: "0.5" }]).length, 1);
+check("string share accepted", normalizeLayers([{ color_hex: "#00ff00", share: "0.5" }])[0].share, 1);
+check("null entry ignored", normalizeLayers([null, { color_hex: "#00ff00", share: 1 }]).length, 1);
+check("custom bounds", layerBands([{ color_hex: "#000000", share: 1 }], { bottom: 100, top: 0 }).map((b) => [b.yb, b.yt]), [[100, 0]]);
+
+// Colors
+check("normHex #ABCDEF", normHex("#ABCDEF"), "#abcdef");
+check("normHex short", normHex("#abc"), "#aabbcc");
+check("normHex without #", normHex("D9792B"), "#d9792b");
+check("normHex junk", normHex("red"), null);
+check("normHex null", normHex(null), null);
+check("broken color → fallback", normalizeLayers([{ color_hex: "javascript:x", share: 1 }])[0].color, FALLBACK_HEX);
+check("luminance white", near(luminance("#ffffff"), 1), true);
+check("luminance black", luminance("#000000"), 0);
+check("mixHex halfway", mixHex("#000000", "#ffffff", 0.5), "#808080");
+check("dark color kept for crayon", crayonColor("#3B2416"), "#3b2416");
+truthy("milk darkened for crayon", luminance(crayonColor("#EFE4D2")) < luminance("#EFE4D2"));
+truthy("milk still light-ish", luminance(crayonColor("#EFE4D2")) > 0.35);
+
+// Glass shape
+truthy("tapered: rim wider than base", halfWidthAt(GLASS.rimY) > halfWidthAt(GLASS.baseY));
+check("half width at rim", halfWidthAt(GLASS.rimY), GLASS.rimHalf);
+truthy("inner edges inside the outer ones", innerLeft(80) > GLASS.cx - halfWidthAt(80) && innerRight(80) < GLASS.cx + halfWidthAt(80));
+const cubes = iceCubes(rng(1), { count: 3 });
+check("3 ice cubes", cubes.length, 3);
+truthy("ice stays between the walls", cubes.every((c) => c.x - c.s / 2 >= innerLeft(c.y) - c.s * 0.15 && c.x + c.s / 2 <= innerRight(c.y) + c.s * 0.15));
+truthy("ice sits in the drink", cubes.every((c) => c.y > GLASS.fillTop && c.y < GLASS.floorY));
+
+// Pen
+check("rng is seeded", [rng(5)(), rng(5)()][0] === rng(5)(), true);
+check("hashSeed stable", hashSeed("abc"), hashSeed("abc"));
+const z = scribble(rng(2), { yb: 100, yt: 60, left: () => 10, right: () => 90, gap: 5, slant: 8 });
+truthy("scribble stays in the band", z.every(([x, y]) => y <= 100 && y >= 60 && x >= 10 && x <= 90));
+truthy("scribble goes bottom → top", z[0][1] > z[z.length - 1][1]);
+check("styled moves paint attrs into style", styled('<path d="M0 0" fill="none" stroke="#fff" stroke-width="2"/>'), '<path style="fill:none;stroke:#fff;stroke-width:2" d="M0 0"/>');
+
+// Glass markup
+const svgHot = glassSVG({ layers: [{ color_hex: "#3b2416", share: 0.3 }, { color_hex: "#efe4d2", share: 0.7 }], seed: "x", label: "Latte <b>" });
+check("one scribble group per layer", (svgHot.match(/class="band"/g) || []).length, 2);
+check("hot drink has no ice", svgHot.includes('class="ice-fill"'), false);
+truthy("label escaped into aria-label", svgHot.includes('aria-label="Latte &lt;b&gt;"'));
+check("same seed → same drawing", glassSVG({ layers: [{ color_hex: "#000000", share: 1 }], seed: 9 }).replace(/g[gk]-\d+/g, ""), glassSVG({ layers: [{ color_hex: "#000000", share: 1 }], seed: 9 }).replace(/g[gk]-\d+/g, ""));
+const svgCold = glassSVG({ layers: [{ color_hex: "#000000", share: 1 }], is_cold: true, seed: 1 });
+check("cold drink draws 3 cubes", (svgCold.match(/class="ice-fill"/g) || []).length, 3);
+const svgEmpty = glassSVG({ layers: [], seed: 1 });
+check("empty glass: no scribbles", svgEmpty.includes('class="band"'), false);
+truthy("empty glass: outline still drawn", svgEmpty.includes('class="outline"'));
+check("no SVG filter on animated strokes", /<g[^>]*class="(band|outline)"[^>]*filter=/.test(svgHot), false);
+check("glassDuration counts layers", glassDuration(3), TIMING.outline - 120 + 3 * (TIMING.layer + TIMING.layerGap));
+truthy("layer timing within 600–900 ms", TIMING.layer >= 600 && TIMING.layer <= 900);
+const scratch = document.getElementById("scratch");
+const g = renderGlass(scratch, { layers: [{ color_hex: "#000000", share: 1 }], animate: false });
+check("renderGlass returns svg + bands", [g.svg.tagName, g.bands.length], ["svg", 1]);
+
+// Cups: radiogroup, five 44px+ targets, keyboard via native radios
+const cupsEl = document.createElement("div");
+document.body.appendChild(cupsEl);
+let got = null;
+const cups = renderCups(cupsEl, { value: 2, onChange: (v) => { got = v; } });
+check("radiogroup role", cupsEl.querySelector("[role=radiogroup]") != null, true);
+check("five radios", cupsEl.querySelectorAll("input[type=radio]").length, 5);
+check("initial value checked", cupsEl.querySelector("input:checked").value, "2");
+check("accessible names", [...cupsEl.querySelectorAll("input")].map((i) => i.getAttribute("aria-label")), ["1 kubek", "2 kubki", "3 kubki", "4 kubki", "5 kubków"]);
+truthy("targets ≥ 44 px", [...cupsEl.querySelectorAll(".cup")].every((c) => c.getBoundingClientRect().width >= 44 && c.getBoundingClientRect().height >= 44));
+cupsEl.querySelectorAll("input")[3].click();
+check("click → onChange(4)", got, 4);
+check("value follows", cups.value, 4);
+check("filled cups after click", cupsEl.querySelectorAll(".cup-art .fill").length, 4);
+cups.set(1);
+check("set() repaints without onChange", [cups.value, got, cupsEl.querySelectorAll(".cup-art .fill").length], [1, 4, 1]);
+const ro = document.createElement("div");
+renderCups(ro, { value: 3.5, readonly: true });
+check("readonly is one image", [ro.querySelectorAll("input").length, ro.querySelector("[role=img]").getAttribute("aria-label")], [0, "Ocena 3,5 na 5"]);
+check("readonly half cup", ro.querySelectorAll(".fill").length, 4);
+cupsEl.remove();
+
+// Doodles
+check("all doodles render", Object.keys(DOODLES).every((n) => doodle(n).startsWith("<svg")), true);
+check("unknown doodle → empty", doodle("nope"), "");
+check("order stages exist", ORDER_STAGES.every((n) => DOODLES[n]), true);
+check("doodles use currentColor", /stroke:currentColor/.test(doodle("beans")), true);
+const slots = document.createElement("div");
+slots.innerHTML = '<div data-slot="doodle-cup"></div><div data-slot="glass"></div><div data-slot="beans"><b>keep</b></div>';
+fillSlots(slots);
+check("fillSlots fills empty slots", [...slots.children].map((c) => c.querySelector("svg") ? c.querySelector("svg").getAttribute("class") : c.textContent), ["doodle doodle-cup-splash", "glass", "keep"]);
+
+// Snow
+check("flakeCount phone", flakeCount(375, 812), 19);
+check("flakeCount clamps low", flakeCount(100, 100), 8);
+check("flakeCount clamps high", flakeCount(3000, 2000), 26);
+const layer = document.createElement("div");
+layer.style.cssText = "position:fixed;inset:0;pointer-events:none";
+document.body.appendChild(layer);
+document.documentElement.dataset.motion = "reduce";
+check("reducedMotion via data-motion", reducedMotion(), true);
+const s1 = startSnow(layer);
+check("reduced motion → no snow", [s1.running, layer.children.length], [false, 0]);
+s1.stop();
+delete document.documentElement.dataset.motion;
+const realReduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
+const s2 = startSnow(layer);
+check("snow starts (unless the OS asks for reduced motion)", s2.running, !realReduced);
+truthy("flakes only animate transform/opacity", layer.getAnimations({ subtree: true }).every((a) =>
+  a.effect.getKeyframes().every((k) => Object.keys(k).every((p) => ["transform", "opacity", "offset", "easing", "composite", "computedOffset"].includes(p)))));
+s2.stop();
+check("stop removes flakes", layer.children.length, 0);
+layer.remove();
+
+// Public API (for steps 4 and 5)
+check("index exports", ["renderGlass", "glassSVG", "renderCups", "doodle", "renderDoodle", "fillSlots", "startSnow", "layerBands", "reducedMotion", "ORDER_STAGES"].every((k) => k in kit), true);
+
+done();
+</script>
+</body>
+</html>

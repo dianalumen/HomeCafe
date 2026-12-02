@@ -99,6 +99,29 @@ export default {
   orders_empty_barista: "Tutaj pojawią się zamówienia gościa.",
   orders_empty_guest: "Tutaj zobaczysz status swojego zamówienia.",
 
+  // Step 3: drawing kit (cups rating, demo page)
+  cups_label: "Ocena",
+  cups_n: ["{n} kubek", "{n} kubki", "{n} kubków"],
+  cups_value: "Ocena {n} na {max}",
+  demo_drawings: "Rysunki",
+  dd_title: "Rysunki",
+  dd_accent: "i animacje",
+  dd_kicker: "Krok 3",
+  dd_glasses: "Szklanki",
+  dd_replay: "Odtwórz animację",
+  dd_cups: "Ocena kubkami",
+  dd_cups_avg: "Średnia w rankingu",
+  dd_doodles: "Doodle",
+  dd_stages: "Pasek zamówienia",
+  dd_snow: "Śnieg na kobalcie",
+  dd_back: "Wróć do podglądu",
+  dd_stage_grind: "Mielenie",
+  dd_stage_brew: "Parzenie",
+  dd_stage_pour: "Nalewanie",
+  dd_stage_ready: "Gotowe",
+  dd_chosen: "Wybrano: {n}",
+  dd_reduced: "Ograniczony ruch jest włączony: bez śniegu i bez rysowania.",
+
   // Month names (short), for fmtDay
   months_short: ["sty", "lut", "mar", "kwi", "maj", "cze", "lip", "sie", "wrz", "paź", "lis", "gru"]
 };

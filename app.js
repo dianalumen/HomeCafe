@@ -39,7 +39,8 @@ function paintDemoBanner() {
     ? '<div class="demo" role="status"><span>' + esc(t("demo_banner")) + "</span>" +
       '<div class="seg" role="group" aria-label="' + esc(t("demo_role_label")) + '">' +
       DEMO_ROLES.map((r) => '<button type="button" data-role="' + r + '" aria-pressed="' + (state.role === r) + '">' + esc(t("role_" + r)) + "</button>").join("") +
-      '</div><button type="button" class="exit" data-act="demo-exit">' + esc(t("demo_exit")) + "</button></div>"
+      '</div><a class="exit" href="demo.html">' + esc(t("demo_drawings")) + "</a>" +
+      '<button type="button" class="exit" data-act="demo-exit">' + esc(t("demo_exit")) + "</button></div>"
     : "";
 }
 
