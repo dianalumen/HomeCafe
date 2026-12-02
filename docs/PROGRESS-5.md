@@ -23,3 +23,10 @@ Gałąź `claude/step-5-guest-21fcf5`, PR do `claude/step-3-drawing-1d12c3`.
 1. Uruchomić `python3 -m http.server 8000` w katalogu repo, otworzyć `tests/guest.html` (oczekiwane: PASS), potem `/?demo&role=guest` przy 375 px.
 2. Poprawić ewentualne błędy wizualne (najbardziej ryzykowne: CSS drzwiczek okienka, podium, rozmiary kubków w rankingu).
 3. `?motion=reduce` w `?demo` wyłącza pulsację i rysowanie.
+
+## Dwie oceny: warstwowo i po rozmieszaniu (branch `rating-layered-mixed`)
+
+- Baza: `cafe_ratings.cups` zastąpione przez `cups_layered` i `cups_mixed` (1-5, każda nullable) + `cafe_ratings_one_check` (co najmniej jedna). Migracja idempotentna w `cafe_schema.sql`: stare `cups` trafia do `cups_layered`, potem kolumna jest usuwana. RLS i realtime bez zmian. Testy w `cafe_tests.sql` zaktualizowane i rozszerzone (**niezweryfikowane na żywej bazie**).
+- Ranking: `avg` = średnia ze wszystkich dostępnych wartości, remis po dacie (nowszy wyżej). Pokazuje też średnie `W` i `R`.
+- Dla widoku baristy: czytać `cafe_ratings.day_id, cups_layered, cups_mixed, comment` (obie nullable); średnia dnia jak w `rankDrinks()` z `js/shared/ranking.js`.
+- Sprawdzone w `?demo` przy 375 px: ekran napoju (dwa rzędy kubków), zapis, biblioteka, ranking; `tests/guest.html` 63/63.

@@ -26,32 +26,36 @@ export async function drinks() {
     .sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
 }
 
-// Every rating the user may read: [{ day_id, user_id, cups, comment }].
+// Every rating the user may read: [{ day_id, user_id, cups_layered, cups_mixed, comment }]
+// (two ratings, 1-5 cups each, either may be null but not both).
 export async function ratings() {
   if (state.demo) return (await demo()).RATINGS.map((r) => ({ ...r }));
-  return (await must(sb().from("cafe_ratings").select("day_id,user_id,cups,comment"))) || [];
+  return (await must(sb().from("cafe_ratings").select("day_id,user_id,cups_layered,cups_mixed,comment"))) || [];
 }
 
-// The guest's own ratings as a Map day_id → { cups, comment }.
+// The guest's own ratings as a Map day_id → { layered, mixed, comment } (layered/mixed: 1-5 or null).
 export async function myRatings() {
   const uid = state.user && state.user.id;
-  return new Map((await ratings()).filter((r) => r.user_id === uid).map((r) => [r.day_id, { cups: r.cups, comment: r.comment || "" }]));
+  return new Map((await ratings()).filter((r) => r.user_id === uid).map((r) => [r.day_id, { layered: r.cups_layered || null, mixed: r.cups_mixed || null, comment: r.comment || "" }]));
 }
 
 // One rating per drink: insert or edit. Only the guest's own row (the database checks it too).
+// cups = { layered, mixed }: 1-5 or null, at least one of them.
+const cup = (v) => { const n = Math.round(Number(v)); return n >= 1 && n <= 5 ? n : null; };
 export async function saveRating(dayId, cups, comment) {
-  cups = Math.round(Number(cups));
-  if (!(cups >= 1 && cups <= 5)) throw new Error("BAD_CUPS");
+  const layered = cup(cups.layered), mixed = cup(cups.mixed);
+  if (layered == null && mixed == null) throw new Error("BAD_CUPS");
+  if ((cups.layered != null && layered == null) || (cups.mixed != null && mixed == null)) throw new Error("BAD_CUPS");
   comment = String(comment || "").trim().slice(0, 500);
   if (state.demo) {
     const d = await demo();
     const row = d.RATINGS.find((r) => r.day_id === dayId && r.user_id === state.user.id);
-    if (row) { row.cups = cups; row.comment = comment; }
-    else d.RATINGS.push({ day_id: dayId, user_id: state.user.id, cups, comment });
+    if (row) { row.cups_layered = layered; row.cups_mixed = mixed; row.comment = comment; }
+    else d.RATINGS.push({ day_id: dayId, user_id: state.user.id, cups_layered: layered, cups_mixed: mixed, comment });
     return;
   }
   await must(sb().from("cafe_ratings").upsert(
-    { day_id: dayId, user_id: state.user.id, cups, comment: comment || null },
+    { day_id: dayId, user_id: state.user.id, cups_layered: layered, cups_mixed: mixed, comment: comment || null },
     { onConflict: "day_id,user_id" }));
 }
 

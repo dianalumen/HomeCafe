@@ -17,20 +17,28 @@ function css() {
   document.head.appendChild(l);
 }
 
-// Pure: drinks + ratings → ranked items. avg is the mean of all ratings of that drink (with one
-// guest it is simply their rating). Drinks without a rating are left out.
+// Pure: drinks + ratings → ranked items. A rating row has two optional values, cups_layered and
+// cups_mixed (1-5). avg is the mean of every value that exists (so a drink rated only "layered"
+// still ranks); layered and mixed are the means of each kind (null when nobody gave one).
+// Drinks without any rating are left out.
 export function rankDrinks(drinks, ratings) {
+  const ok = (v) => { const c = Number(v); return v != null && c >= 1 && c <= 5 ? c : null; };
   const by = new Map();
   for (const r of ratings) {
-    const c = Number(r.cups);
-    if (!(c >= 1 && c <= 5)) continue;
-    const a = by.get(r.day_id) || { sum: 0, n: 0 };
-    a.sum += c; a.n += 1;
+    const l = ok(r.cups_layered), m = ok(r.cups_mixed);
+    if (l == null && m == null) continue;
+    const a = by.get(r.day_id) || { l: [], m: [] };
+    if (l != null) a.l.push(l);
+    if (m != null) a.m.push(m);
     by.set(r.day_id, a);
   }
+  const mean = (xs) => (xs.length ? xs.reduce((s, x) => s + x, 0) / xs.length : null);
   return drinks
     .filter((d) => by.has(d.day_id))
-    .map((d) => { const a = by.get(d.day_id); return { ...d, avg: a.sum / a.n, count: a.n }; })
+    .map((d) => {
+      const a = by.get(d.day_id), all = a.l.concat(a.m);
+      return { ...d, avg: mean(all), layered: mean(a.l), mixed: mean(a.m), count: all.length };
+    })
     .sort((a, b) => (b.avg - a.avg) || (a.date < b.date ? 1 : a.date > b.date ? -1 : 0))
     .map((d, i) => ({ ...d, place: i + 1 }));
 }
@@ -68,6 +76,8 @@ function rowHTML(d) {
     '<span class="rk-cups" data-cups></span></li>';
 }
 
+const splitLabel = (d, r1) => [d.layered != null ? t("ranking.layered") + " " + r1(d.layered) : "", d.mixed != null ? t("ranking.mixed") + " " + r1(d.mixed) : ""].filter(Boolean).join(", ");
+
 // Fill glasses and cups after the markup is in the DOM.
 function paint(root, items) {
   const byId = new Map(items.map((d) => [d.day_id, d]));
@@ -79,7 +89,12 @@ function paint(root, items) {
     const c = li.querySelector("[data-cups]");
     renderCups(c, { value: d.avg, readonly: true, size: li.classList.contains("rk-win") ? 22 : 20 });
     // numeric rating next to the cups for people who prefer digits (and screen readers)
-    c.insertAdjacentHTML("beforeend", '<span class="rk-avg">' + esc(fmtNum(Math.round(d.avg * 10) / 10)) + "</span>");
+    const r1 = (v) => fmtNum(Math.round(v * 10) / 10);
+    c.insertAdjacentHTML("beforeend", '<span class="rk-avg">' + esc(r1(d.avg)) + "</span>" +
+      '<span class="rk-split" aria-label="' + esc(splitLabel(d, r1)) + '">' +
+      (d.layered != null ? '<abbr title="' + esc(t("ranking.layered")) + '">' + esc(t("ranking.layered_short")) + "</abbr> " + esc(r1(d.layered)) : "") +
+      (d.layered != null && d.mixed != null ? " · " : "") +
+      (d.mixed != null ? '<abbr title="' + esc(t("ranking.mixed")) + '">' + esc(t("ranking.mixed_short")) + "</abbr> " + esc(r1(d.mixed)) : "") + "</span>");
   });
 }
 
@@ -112,7 +127,7 @@ export function rankingView() {
         return;
       }
       const top = items.slice(0, 3), rest = items.slice(3);
-      root.innerHTML = head + '<div class="rk rise">' + podiumHTML(top) +
+      root.innerHTML = head + '<div class="rk rise">' + podiumHTML(top) + '<p class="rk-legend">' + esc(t("ranking.legend")) + "</p>" +
         (rest.length ? '<ol class="rk-list" start="4" aria-label="' + esc(t("ranking.list")) + '">' + rest.map(rowHTML).join("") + "</ol>" : "") + "</div>";
       paint(root, items);
       if (!reducedMotion()) {

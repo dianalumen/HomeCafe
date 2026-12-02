@@ -209,7 +209,10 @@ create table if not exists public.cafe_ratings (
                references public.households (id) on delete cascade,
   day_id       uuid not null,
   user_id      uuid not null default auth.uid() references auth.users (id) on delete cascade,
-  cups         smallint not null check (cups between 1 and 5),
+  -- two ratings, both optional but at least one (cafe_ratings_one_check below):
+  -- how the drink tastes layered, and how it tastes once stirred
+  cups_layered smallint check (cups_layered between 1 and 5),
+  cups_mixed   smallint check (cups_mixed between 1 and 5),
   comment      text check (char_length(comment) <= 500),
   created_at   timestamptz not null default now(),
   updated_at   timestamptz not null default now(),
@@ -220,6 +223,22 @@ create table if not exists public.cafe_ratings (
 
 create index if not exists cafe_ratings_household_idx
   on public.cafe_ratings (household_id, day_id);
+
+-- Migration of the single `cups` rating (older installs): it becomes the "layered" rating, then
+-- the column goes away. Safe to run again: on a fresh or already migrated table it does nothing.
+alter table public.cafe_ratings add column if not exists cups_layered smallint check (cups_layered between 1 and 5);
+alter table public.cafe_ratings add column if not exists cups_mixed smallint check (cups_mixed between 1 and 5);
+do $$
+begin
+  if exists (select 1 from information_schema.columns
+             where table_schema = 'public' and table_name = 'cafe_ratings' and column_name = 'cups') then
+    update public.cafe_ratings set cups_layered = cups where cups_layered is null and cups_mixed is null;
+    alter table public.cafe_ratings drop column cups;
+  end if;
+end $$;
+alter table public.cafe_ratings drop constraint if exists cafe_ratings_one_check;
+alter table public.cafe_ratings add constraint cafe_ratings_one_check
+  check (cups_layered is not null or cups_mixed is not null);
 
 -- Orders. The guest orders a drink they have had, by day_id only. There is no
 -- recipe_id here on purpose (TEST-1T R-5): the guest reads and gets realtime

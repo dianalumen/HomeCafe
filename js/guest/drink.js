@@ -22,7 +22,8 @@ export async function showDrink(root, drink, { back = false, animate = false, ki
     '<div class="dk-glass" data-glass></div>' +
     '<form class="dk-rate rise" style="--d:' + Math.max(0, dur - 200) + 'ms" novalidate>' +
     '<h2 class="dk-h">' + esc(t(mine ? "guest.rated" : "guest.rate_title")) + "</h2>" +
-    '<div class="dk-cups" data-cups></div>' +
+    '<div class="dk-kind"><div class="dk-kl" id="dk-l1">' + esc(t("guest.layered")) + '</div><div class="dk-cups" data-cups="layered"></div></div>' +
+    '<div class="dk-kind"><div class="dk-kl" id="dk-l2">' + esc(t("guest.mixed")) + '</div><div class="dk-cups" data-cups="mixed"></div></div>' +
     '<p class="dk-hint" data-hint>' + esc(t("guest.rate_hint")) + "</p>" +
     '<label class="lbl" for="dk-comment">' + esc(t("guest.comment_label")) + "</label>" +
     '<textarea id="dk-comment" class="fld dk-comment" rows="3" maxlength="500" placeholder="' + esc(t("guest.comment_ph")) + '">' + esc(mine ? mine.comment : "") + "</textarea>" +
@@ -31,12 +32,18 @@ export async function showDrink(root, drink, { back = false, animate = false, ki
     "</form></section>";
 
   const glass = renderGlass(root.querySelector("[data-glass]"), { layers: drink.layers, is_cold: drink.is_cold, animate, seed: data.seedOf(drink), label: drink.name });
-  let cups = mine ? mine.cups : 0, saved = mine ? { cups: mine.cups, comment: mine.comment } : null;
+  let cups = { layered: mine ? mine.layered : null, mixed: mine ? mine.mixed : null };
+  let saved = mine ? { ...cups, comment: mine.comment } : null;
   const form = root.querySelector("form"), btn = root.querySelector("[data-save]"), ta = root.querySelector("#dk-comment");
   const hint = root.querySelector("[data-hint]"), rank = root.querySelector("[data-rank]");
-  const dirty = () => cups >= 1 && (!saved || saved.cups !== cups || saved.comment !== ta.value.trim());
+  const dirty = () => (cups.layered || cups.mixed) && (!saved || saved.layered !== cups.layered || saved.mixed !== cups.mixed || saved.comment !== ta.value.trim());
   const sync = () => { btn.disabled = !dirty(); };
-  renderCups(root.querySelector("[data-cups]"), { value: cups, size: 52, label: t("cups_label"), onChange: (v) => { cups = v; hint.textContent = t("guest.rate_hint_set", { n: v }); sync(); } });
+  for (const kind of ["layered", "mixed"]) {
+    renderCups(root.querySelector('[data-cups="' + kind + '"]'), {
+      value: cups[kind] || 0, size: 46, label: t("guest." + kind),
+      onChange: (v) => { cups[kind] = v; hint.textContent = t("guest.rate_hint_set", { n: v, kind: t("guest." + kind).toLowerCase() }); sync(); }
+    });
+  }
   ta.addEventListener("input", sync);
   const bk = root.querySelector("[data-back]");
   if (bk) bk.onclick = () => (history.length > 1 ? history.back() : go("calendar"));
@@ -47,8 +54,8 @@ export async function showDrink(root, drink, { back = false, animate = false, ki
     if (!dirty()) return;
     btn.disabled = true;
     try {
-      await data.saveRating(drink.day_id, cups, ta.value);
-      saved = { cups, comment: ta.value.trim() };
+      await data.saveRating(drink.day_id, { layered: cups.layered, mixed: cups.mixed }, ta.value);
+      saved = { ...cups, comment: ta.value.trim() };
       root.querySelector(".dk-h").textContent = t("guest.rated");
       btn.textContent = t("guest.save_edit");
       rank.hidden = false;
