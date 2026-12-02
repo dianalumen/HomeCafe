@@ -9,7 +9,7 @@
 import { state } from "../state.js";
 import { t } from "../i18n.js";
 import { errorText } from "../ui.js";
-import { availability, kcalOf, diffItems, todayWarsaw, nameKey } from "./logic.js";
+import { availability, kcalOf, diffItems, todayWarsaw, nameKey, guessIngredient, amountOf } from "./logic.js";
 import { demoSeed } from "./demo-data.js";
 
 const must = async (p) => { const r = await p; if (r.error) throw r.error; return r.data; };
@@ -30,6 +30,25 @@ function build(raw) {
 // Supabase
 // ---------------------------------------------------------------------------
 function sbData(sb) {
+  // Items typed by name get an ingredient: an existing one with that name, else a new one with a
+  // guessed category and color (the barista can fix it in the library). Returns items with ingredient_id.
+  async function resolveItems(items) {
+    const made = new Map();
+    let known = null;
+    const out = [];
+    for (const it of items) {
+      if (it.ingredient_id) { out.push(it); continue; }
+      const name = clean(it.name), key = nameKey(name);
+      if (!made.has(key)) {
+        known ||= await must(sb.from("cafe_ingredients").select("id, name_key"));
+        const hit = known.find((x) => x.name_key === key);
+        made.set(key, hit ? hit.id : (await must(sb.from("cafe_ingredients").insert({ name, ...guessIngredient(name) }).select("id").single())).id);
+      }
+      out.push({ ...it, ingredient_id: made.get(key) });
+    }
+    return out;
+  }
+
   return {
     async load() {
       const [ingredients, recipes, items, days, ratings, kcalRows, avail] = await Promise.all([
@@ -64,10 +83,10 @@ function sbData(sb) {
       if (id) await must(sb.from("cafe_recipes").update(row).eq("id", id));
       else id = (await must(sb.from("cafe_recipes").insert(row).select("id").single())).id;
       const existing = id === f.id ? (await must(sb.from("cafe_recipe_items").select("id").eq("recipe_id", id))).map((x) => x.id) : [];
-      const d = diffItems(existing, f.items);
+      const d = diffItems(existing, await resolveItems(f.items));
       if (d.remove.length) await must(sb.from("cafe_recipe_items").delete().in("id", d.remove));
-      await Promise.all(d.update.map((x) => must(sb.from("cafe_recipe_items").update({ ingredient_id: x.ingredient_id, amount: x.amount, position: x.position }).eq("id", x.id))));
-      if (d.insert.length) await must(sb.from("cafe_recipe_items").insert(d.insert.map((x) => ({ recipe_id: id, ingredient_id: x.ingredient_id, amount: x.amount, position: x.position }))));
+      await Promise.all(d.update.map((x) => must(sb.from("cafe_recipe_items").update({ ingredient_id: x.ingredient_id, amount: amountOf(x.amount), position: x.position }).eq("id", x.id))));
+      if (d.insert.length) await must(sb.from("cafe_recipe_items").insert(d.insert.map((x) => ({ recipe_id: id, ingredient_id: x.ingredient_id, amount: amountOf(x.amount), position: x.position }))));
       return id;
     },
     async deleteRecipe(id) { await must(sb.from("cafe_recipes").delete().eq("id", id)); },
@@ -89,6 +108,8 @@ function sbData(sb) {
 // ---------------------------------------------------------------------------
 function demoData() {
   const db = demoSeed();
+  // ?demo&empty starts with an empty library, like a fresh database
+  if (/[?&]empty\b/.test(location.search)) { db.ingredients = []; db.recipes = []; db.items = []; db.days = []; db.ratings = []; db.pantry = []; }
   let seq = 100;
   const nid = (p) => p + (++seq);
   const dupName = (list, name, except) => list.some((x) => x.id !== except && nameKey(x.name) === nameKey(name));
@@ -123,10 +144,17 @@ function demoData() {
       let id = f.id;
       if (id) db.recipes = db.recipes.map((r) => (r.id === id ? { ...r, ...row } : r));
       else { id = nid("r-"); db.recipes.push({ id, ...row, created_at: new Date().toISOString() }); }
-      const d = diffItems(db.items.filter((x) => x.recipe_id === id).map((x) => x.id), f.items);
+      const resolved = f.items.map((it) => {
+        if (it.ingredient_id) return it;
+        const name = clean(it.name), key = nameKey(name);
+        let ing = db.ingredients.find((x) => x.name_key === key);
+        if (!ing) { ing = { id: nid("i-"), name, name_key: key, pantry_item_id: null, ...guessIngredient(name) }; db.ingredients.push(ing); }
+        return { ...it, ingredient_id: ing.id };
+      });
+      const d = diffItems(db.items.filter((x) => x.recipe_id === id).map((x) => x.id), resolved);
       db.items = db.items.filter((x) => !d.remove.includes(x.id));
-      d.update.forEach((u) => { const x = db.items.find((i) => i.id === u.id); Object.assign(x, { ingredient_id: u.ingredient_id, amount: u.amount, position: u.position }); });
-      d.insert.forEach((x) => db.items.push({ id: nid("x"), recipe_id: id, ingredient_id: x.ingredient_id, amount: x.amount, position: x.position }));
+      d.update.forEach((u) => { const x = db.items.find((i) => i.id === u.id); Object.assign(x, { ingredient_id: u.ingredient_id, amount: amountOf(u.amount), position: u.position }); });
+      d.insert.forEach((x) => db.items.push({ id: nid("x"), recipe_id: id, ingredient_id: x.ingredient_id, amount: amountOf(x.amount), position: x.position }));
       return id;
     },
     async deleteRecipe(id) {

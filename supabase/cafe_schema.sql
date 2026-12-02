@@ -155,7 +155,7 @@ create table if not exists public.cafe_recipe_items (
                 references public.households (id) on delete cascade,
   recipe_id     uuid not null,
   ingredient_id uuid not null,
-  amount        numeric not null check (amount > 0 and amount < 10000),
+  amount        numeric constraint cafe_recipe_items_amount_check check (amount is null or (amount > 0 and amount < 10000)),  -- empty = "to taste"
   position      integer not null default 0 check (position between 0 and 1000),
   created_at    timestamptz not null default now(),
   updated_at    timestamptz not null default now(),
@@ -165,6 +165,14 @@ create table if not exists public.cafe_recipe_items (
     references public.cafe_ingredients (household_id, id)
     on delete no action deferrable initially deferred
 );
+
+-- An amount is optional (empty = "to taste"). Tables created by an older run of
+-- this file had "not null" and the unnamed check: bring them up to date. Both
+-- statements are safe to repeat.
+alter table public.cafe_recipe_items alter column amount drop not null;
+alter table public.cafe_recipe_items drop constraint if exists cafe_recipe_items_amount_check;
+alter table public.cafe_recipe_items add constraint cafe_recipe_items_amount_check
+  check (amount is null or (amount > 0 and amount < 10000));
 
 create index if not exists cafe_recipe_items_recipe_idx
   on public.cafe_recipe_items (household_id, recipe_id, position);
@@ -669,7 +677,8 @@ $$;
 -- No ingredient names, no amounts, no kcal, no recipe id. Days up to today
 -- (Europe/Warsaw) for the guest; every day for the barista (to draw the glass
 -- of a planned drink).
--- share = layer amount / total amount, rounded to 0.001. Only ml and g layers
+-- share = layer amount / total amount, rounded to 0.001. A layer without an amount
+-- takes the average of the others (equal shares when none has one). Only ml and g layers
 -- count (g is taken as ml); pieces ('szt') and ice are not layers: a cold
 -- drink gets drawn ice cubes from is_cold.
 -- Security definer because the guest cannot read the recipe tables; the
@@ -697,15 +706,20 @@ begin
              select jsonb_agg(jsonb_build_object('color_hex', l.color_hex, 'share', l.share)
                               order by l.position, l.created_at, l.id)
              from (
-               select i.color_hex, ri.position, ri.created_at, ri.id,
-                      round(ri.amount / sum(ri.amount) over (), 3) as share
-               from public.cafe_recipe_items ri
-               join public.cafe_ingredients i
-                 on i.household_id = ri.household_id and i.id = ri.ingredient_id
-               where ri.household_id = r.household_id
-                 and ri.recipe_id = r.id
-                 and i.unit in ('ml', 'g')
-                 and i.category <> 'ice'
+               select w.color_hex, w.position, w.created_at, w.id,
+                      round(w.eff / sum(w.eff) over (), 3) as share
+               from (
+                 -- an empty amount counts as the average of the others (1 when all are empty)
+                 select i.color_hex, ri.position, ri.created_at, ri.id,
+                        coalesce(ri.amount, avg(ri.amount) over (), 1) as eff
+                 from public.cafe_recipe_items ri
+                 join public.cafe_ingredients i
+                   on i.household_id = ri.household_id and i.id = ri.ingredient_id
+                 where ri.household_id = r.household_id
+                   and ri.recipe_id = r.id
+                   and i.unit in ('ml', 'g')
+                   and i.category <> 'ice'
+               ) w
              ) l
            ), '[]'::jsonb)
     from public.cafe_days d
@@ -718,6 +732,7 @@ end
 $$;
 
 -- Calories per recipe: sum(amount * kcal_per_100 / 100), rounded to whole kcal.
+-- Items without an amount add nothing.
 -- security_invoker: the caller's RLS applies, so only the barista gets rows;
 -- the role check in the view is a second lock.
 create or replace view public.cafe_recipe_kcal

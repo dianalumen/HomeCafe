@@ -46,3 +46,11 @@ Testy: `tests/barista.html` (156 sprawdzeń: daty, warstwy, kcal, dostępność 
 - Ocena gościa pojawia się na kafelku i w ekranie dnia po odświeżeniu (realtime przyjdzie w kroku 6).
 - Brak zmiany kolejności przeciąganiem; są strzałki (dostępność i prostota).
 - Nie ma edycji `name_override` bez zmiany przepisu (robi się to przez „Zmień napój”, ten sam przepis, nowa nazwa).
+
+## Poprawki po teście na żywej apce (gałąź `fix-barista-feedback`)
+
+- **Składnik wpisywany z ręki.** W edytorze przepisu pole składnika to input z `datalist` (podpowiedzi z `cafe_ingredients`). Nazwy nie ma w bibliotece → zapis tworzy składnik (`resolveItems()` w `data.js`) z kategorią i kolorem zgadniętymi z nazwy (`guessIngredient()` w `logic.js`: mleko→milk, tonik→tonic, lód→ice, espresso/kawa/matcha/herbata/woda→base, syrop→syrup, reszta→topping), `kcal_per_100 = 0`, jednostka `ml`. Nazwa pasuje do istniejącej bez względu na wielkość liter i spacje. Działa od pustej bazy (`?demo&empty` pokazuje ten scenariusz).
+- **Ilość opcjonalna.** `cafe_recipe_items.amount` jest nullable (`check amount is null or (amount > 0 and amount < 10000)`), plik schematu dokłada `alter ... drop not null` i podmienia constraint (idempotentnie). `cafe_guest_drinks()`: pusta ilość = średnia pozostałych warstw, a gdy wszystkie puste, równe udziały; kontrakt dla gościa bez zmian (`color_hex`, `share`). Kcal pomija wiersze bez ilości. UI liczy tak samo (`layersOf`, `kcalOf`).
+- **Kalendarz.** Przyczyna: komórka miała klasę `.empty`, tę samą co pusty stan z szablonu (`styles.css`: `margin-top: 36px`, kolumna wyśrodkowana), więc puste okienka były przesunięte o 24 px względem wypełnionego (dzień 1 „wystawał”). Klasa to teraz `.vacant`. Sprawdzone przy 375 px z napojem na dzień 1 i bez niego: wszystkie komórki w rzędzie na jednej wysokości.
+- Testy: `tests/barista.html` 183 sprawdzeń (przybyło: puste ilości, zgadywanie, tworzenie składników z nazw), `cafe_tests.sql` dostał 6 sprawdzeń na pustą ilość i udziały.
+- `tests/roles.html` ma na `main` 5 niepowiązanych porażek (guest ma dodatkowy widok `drink`, ekrany ranking i guest/calendar/library nie mają `data-slot`). To zmiany kroku 5, nie tej gałęzi.
