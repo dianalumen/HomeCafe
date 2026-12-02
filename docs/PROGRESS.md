@@ -17,28 +17,56 @@ Rekonesans Kuchni, bez budowy aplikacji.
   - Deploy: GitHub Actions → Pages, sekrety `SUPABASE_URL` + `SUPABASE_KEY`, `config.js` generowany w workflow.
   - Obie apki są na tym samym origin (`dianalumen.github.io`), a SW Kuchni kasuje cudze cache (D-11).
 
-## Otwarte pytania (blokują krok 1 do czasu decyzji)
+## Decyzje (2.12.2026)
 
-1. **D-01** Wspólny projekt Supabase mimo że README Kuchni mówi „nowy projekt”: potwierdzasz?
-2. **D-02** Czy oba konta (barista i gość) są w **tym samym domu** (`household`) w Kuchni? Od tego zależy `household_id` w tabelach `cafe_*` i czytanie spiżarni.
-3. **D-03** Klucz obcy `pantry_item_id → pantry_items(id)` (zależność od tabeli Kuchni, `on delete set null`) + dopasowanie po `name_key`, czy tylko dopasowanie po nazwie?
-4. **D-05/D-06** Czy w v1 robimy push (krok 6) z Edge Function wdrażaną ręcznie przez CLI/panel? Klucz prywatny VAPID tylko w sekretach Supabase, publiczny w `config.js`.
-5. **D-11** Zostajemy na `github.io/homecafe/` ze świadomym ryzykiem kasowania cache offline przez SW Kuchni?
-6. **D-10** Tylko tryb jasny w v1 i dwa fonty (świadome odstępstwo od „jednej rodziny fontów”)?
-7. **D-04** Tylko logowanie i reset hasła, bez rejestracji w HomeCafe?
-8. Tryb `?demo` kopiujemy z Kuchni (więcej pracy w każdym kroku, ale ułatwia testy)?
-9. Nazwa i adres docelowy: nazwa na ekranie głównym („HomeCafe”?) i kolor `theme-color` (kobalt czy krem).
+Przyjęte wszystkie rekomendacje z `DISCREPANCIES.md`:
+
+1. **D-01** Wspólny projekt Supabase z Kuchnią: TAK (świadome odstępstwo od README Kuchni).
+2. **D-02** Oba konta (barista i gość) są w tym samym `household` w Kuchni: TAK. Tabele `cafe_*` mają `household_id default public.current_household()`.
+3. **D-03** `pantry_item_id`: nullable FK do `public.pantry_items(id)` `on delete set null` + dopasowanie po `name_key`, gdy FK jest `null`.
+4. **D-05/D-06** Push w kroku 6. Edge Function wdrażana ręcznie, prywatny klucz VAPID tylko w sekretach Supabase. W kroku 1 tylko tabela `cafe_push_subscriptions`.
+5. **D-11** Hosting `github.io/homecafe/`, ryzyko kasowania cache przez SW Kuchni zaakceptowane.
+6. **D-10** Tylko tryb jasny, dwa fonty.
+7. **D-04** Tylko logowanie i reset hasła.
+8. Tryb `?demo` kopiujemy z Kuchni.
+9. Nazwa „HomeCafe”, `theme-color` `#2B3FB0`.
+
+## Krok 1 zrobiony w repo (2.12.2026), czeka na uruchomienie w Supabase
+
+Gałąź `step-1-db` (od `step-0-recon`). Pliki:
+
+- `supabase/cafe_schema.sql`: idempotentny schemat (8 tabel `cafe_*`, RLS, granty, `updated_at`, realtime, RPC i widok).
+- `supabase/cafe_tests.sql`: testy PASS/FAIL (ok. 190 sprawdzeń, wszystko wycofywane).
+- `supabase/cafe_seed.sql`: 13 przykładowych składników do domu baristy.
+- `docs/SETUP-DB.md`: co wkleić, w jakiej kolejności, jak wpisać role i jakie wyniki są oczekiwane.
+
+Ustalenia podjęte w tym kroku (do wiadomości kolejnych sesji):
+
+- **Brak dostępu bez profilu.** `cafe_role()` (security definer) zwraca rolę tylko, gdy wiersz `cafe_profiles` należy do bieżącego domu użytkownika w Kuchni. Każda polityka wymaga roli, więc członek domu bez profilu, obcy i anon widzą zero wierszy.
+- **`cafe_profiles`** ma klucz `user_id` (bez osobnego `id`, zgodnie z D-02). `household_id` wypełnia trigger z `household_members`. Klient ma tylko `select`.
+- **Gość i napoje:** RPC `cafe_guest_drinks()` (security definer) zamiast widoku, żeby uniknąć widoku z uprawnieniami właściciela i wycieku przez filtry. Zwraca `day_id, date, name, is_cold, layers [{color_hex, share}]`. Dla gościa tylko `date <= cafe_today()` (Europe/Warsaw), dla baristy wszystkie dni. `share` liczony z warstw `ml` i `g` (gram ≈ ml). Składniki w `szt` i kategoria `ice` nie są warstwami, bo lód rysuje się z `is_cold`.
+- **`cafe_days`** gość czyta bezpośrednio tylko dla dni ≤ dziś (potrzebne do realtime). Widzi tam `recipe_id` jako nieprzezroczyste id, bez dostępu do tabel przepisów.
+- **Kalorie:** widok `cafe_recipe_kcal` z `security_invoker = true` i dodatkowym warunkiem roli, więc tylko barista dostaje wiersze. Zaokrąglone do pełnych kcal.
+- **Dostępność:** `cafe_recipe_availability()` (security invoker, tylko barista). Lód: kategoria `ice` albo nazwa `lód`/`kostki lodu`. Woda: nazwy `woda`, `woda z kranu`, `gorąca woda`. Gdy jest `pantry_item_id`, liczy się tylko ta pozycja, w przeciwnym razie dopasowanie po `name_key`. Regułę „mamy to” skopiowano z Kuchni (`not low` i `amount is null or > 0`). Link do pozycji spiżarni z innego domu blokuje trigger (`BAD_PANTRY_ITEM`).
+- **Zamówienia:** gość podaje `day_id` (dzień ≤ dziś), a `recipe_id` przepisuje trigger z dnia. Przejścia pilnuje trigger `cafe_orders_guard`: barista `requested→accepted→ready`, `requested|accepted→declined`, gość `ready→picked_up`. `accepted_at`/`ready_at` ustawia baza. Nikt nie kasuje zamówień. Usunięcie dnia zostawia zamówienia z `day_id = null`.
+- **Usuwanie:** przepis użyty w dniu lub zamówieniu i składnik użyty w przepisie są chronione (`on delete restrict`, błąd `23503`). UI kroku 4 musi to obsłużyć.
+- **Stabilne id** w `cafe_recipe_items`: UI edytora ma aktualizować wiersze w miejscu, a nie kasować i wstawiać od nowa.
+- **Własna funkcja `cafe_set_updated_at()`** zamiast `set_updated_at()` Kuchni, żeby nie zależeć od jej funkcji.
+- **Zależność od Kuchni:** FK do `households(id)` i `pantry_items(id)` dodają wewnętrzne triggery RI po stronie tabel Kuchni. To skutek decyzji 3, a nie zmiana ich definicji. Test 1T powinien to uwzględnić przy diffie schematu.
+- **Nie zweryfikowano na żywej bazie.** Lokalnie nie ma Postgresa, więc SQL nie był uruchomiony. Pierwsze uruchomienie `cafe_schema.sql` i `cafe_tests.sql` robi użytkownik.
 
 ## Akcje po Twojej stronie (⏸, jeszcze nie teraz)
 
 - Dodać sekrety `SUPABASE_URL` i `SUPABASE_KEY` w repo HomeCafe i włączyć Pages ze źródłem „GitHub Actions” (przed krokiem 2).
 - Dopisać `https://dianalumen.github.io/homecafe/**` (oraz `http://localhost:8000/**`) do *Redirect URLs* w Supabase.
-- Wpisać role w `cafe_profiles` po kroku 1.
+- **Teraz:** uruchomić `cafe_schema.sql`, `cafe_tests.sql`, wpisać role w `cafe_profiles` i uruchomić `cafe_seed.sql` według `docs/SETUP-DB.md`.
 - Klucze VAPID i webhook przed krokiem 6.
 
 ## Następny krok
 
-Krok 1 (Opus 5.5 · high): baza i bezpieczeństwo. Zaczyna się dopiero po Twojej decyzji w sprawie punktów oznaczonych 🔴 w `DISCREPANCIES.md`.
+1. Ty: kroki z `docs/SETUP-DB.md` (schemat → testy → role → seed). Jeśli testy dadzą `FAIL`, wiersze `FAIL` wracają do sesji budującej (Opus) do poprawki.
+2. Krok 1T (Sonnet 5.5 · high): niezależny test bazy według `PLAN.md`, z diffem schematu Kuchni przed i po.
+3. Krok 2: szkielet PWA.
 
 ## Lista błędów z testów
 
